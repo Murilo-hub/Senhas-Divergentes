@@ -39,6 +39,7 @@
 
 <!-- Filtros do topo: valem para o Painel e a Base detalhada -->
 <div class="filtros" id="filtros">
+  <label class="campo"><span>CD</span><select id="fCD"></select></label>
   <label class="campo"><span>Período</span>
     <select id="fPeriodo">
       <option value="tudo">Todo o período</option>
@@ -101,10 +102,7 @@
     <div class="bar" style="margin-bottom:6px"><h2 style="margin:0">Evolução das divergências</h2><span class="vazio" id="resumoTend"></span></div>
     <div id="pTend"></div>
   </div>
-  <div class="grid">
-    <div class="painel"><h2>Motivos mais frequentes</h2><div id="pMotivos"></div></div>
-    <div class="painel"><h2>Fornecedores reincidentes</h2><p class="vazio legenda-mini">Mesmo motivo várias vezes no período filtrado. Clique para ver as NFs do fornecedor.</p><div id="pReinc"></div></div>
-  </div>
+  <div class="painel"><h2>Fornecedores reincidentes</h2><p class="vazio legenda-mini">Mesmo motivo várias vezes no período filtrado. Clique para ver as NFs do fornecedor.</p><div id="pReinc" class="lista-reinc"></div></div>
   <div class="grid">
     <div class="painel"><h2>Categorias com maior tempo de resolução: comerciais</h2><div id="pCom"></div></div>
     <div class="painel"><h2>Categorias com maior tempo de resolução: tributárias</h2><div id="pTri"></div></div>
@@ -114,7 +112,17 @@
 <!-- ===== ABA 2: BASE DETALHADA ===== -->
 <section id="aba-base" class="hidden">
   <div class="painel">
-    <div class="bar"><input id="busca" type="search" placeholder="Buscar por senha, NF, fornecedor, categoria, chamado…" style="flex:1;min-width:220px"><span class="vazio" id="contaBase"></span></div>
+    <div class="bar"><input id="busca" type="search" placeholder="Buscar por senha, NF, fornecedor, categoria, chamado…" style="flex:1;min-width:220px"><span class="vazio" id="contaBase"></span><button type="button" id="btnExportar">⬇ Exportar Excel</button></div>
+    <div class="quadro-exportar hidden" id="quadroExportar">
+      <b>Exportar divergências para Excel</b>
+      <span class="vazio">Pela DATA/HORA AGENDA, as duas datas inclusive, <span id="expCD"></span> (o CD escolhido no topo).</span>
+      <div class="exp-campos">
+        <label class="campo"><span>De</span><input type="date" id="expDe"></label>
+        <label class="campo"><span>Até</span><input type="date" id="expAte"></label>
+        <label class="exp-check"><input type="checkbox" id="expFiltros"> Aplicar também os outros filtros do topo (turno, categoria, situação e fornecedor)</label>
+      </div>
+      <div class="exp-acoes"><button type="button" id="expGerar" class="primario">Gerar planilha</button><button type="button" id="expFechar" class="link">Fechar</button><span class="vazio" id="expMsg"></span></div>
+    </div>
     <div class="tab-wrap"><table class="tab-base"><colgroup><col class="c-status"><col class="c-senha"><col class="c-forn"><col class="c-cat"><col class="c-agenda"><col class="c-prazo"><col class="c-chamado"></colgroup><thead><tr><th>Status</th><th>Senha / NF</th><th>Fornecedor / Tipo</th><th>Categoria</th><th>Agenda</th><th>Prazo</th><th>Nº Chamado</th></tr></thead><tbody id="corpo"></tbody></table></div>
     <button type="button" id="maisBase" class="mais hidden">Mostrar mais</button>
   </div>
@@ -158,6 +166,8 @@
           <li>Se aparecer o aviso de que o arquivo é só a “capa” de uma página do Excel: ao lado do <code>.xls</code> existe uma pasta com o mesmo nome terminada em <code>_arquivos</code>. Carregue o arquivo <code>sheet001.htm</code> de dentro dela. Outra saída é abrir o <code>.xls</code> no Excel e usar <b>Salvar como &gt; Pasta de Trabalho do Excel (.xlsx)</b>.</li>
         </ul>
       </li>
+      <li>Escolha o seu <b>CD</b> no primeiro filtro do topo (910 Arujá, 956 Anhanguera ou 915 Cajamar). O painel lembra a escolha neste computador, e os números, a Base detalhada e os alertas passam a mostrar só esse CD. <b>Todos os CDs</b> mostra tudo junto.</li>
+      <li><b>Exportar Excel</b> (na Base detalhada): escolha as datas (por exemplo, de 12/12 a 14/12) e clique em <b>Gerar planilha</b>. A planilha traz uma linha por NF divergente com agenda nesse período, do CD escolhido, com status, chamado, horários de cada etapa e tempo, além de uma aba <b>Resumo</b> com os totais e os fornecedores.</li>
       <li>Use os <b>filtros do topo</b> (Período, Turno e Categoria) para ver só uma parte das senhas. Eles valem para o Painel e a Base detalhada e usam a <code>DATA/HORA AGENDA</code>. Os turnos ficam em <code>TURNOS</code> no <code>CONFIG</code>.</li>
       <li>Em <b>Painel</b>, veja os números gerais, os fornecedores com mais divergências e as categorias que demoram mais para resolver.</li>
       <li>Em <b>Base detalhada</b>, pesquise e acompanhe cada NF divergente. As mais urgentes aparecem primeiro.
@@ -202,7 +212,7 @@
     <h3>Colunas da planilha</h3>
     <p>O painel acha o cabeçalho sozinho, mesmo que a exportação tenha linhas de título antes. As outras colunas da planilha são ignoradas.</p>
     <ul>
-      <li><code>SENHA</code>, <code>CD</code> e <code>FORNECEDOR</code>: texto. Só os CDs definidos em <code>CD</code> no <code>CONFIG</code> (hoje <code>910</code> ou Arujá) entram no painel.</li>
+      <li><code>SENHA</code>, <code>CD</code> e <code>FORNECEDOR</code>: texto. Só os CDs definidos em <code>CDS</code> no <code>CONFIG</code> (hoje <code>910</code> Arujá, <code>956</code> Anhanguera e <code>915</code> Cajamar) entram no painel. Para incluir outro CD, acrescente uma linha em <code>CDS</code>.</li>
       <li><code>STATUS</code>: só entram as senhas com <b>DIVERGENTE</b>. Se a planilha não tiver esta coluna, entram as linhas com <code>DIVERGÊNCIA DOS PEDIDOS</code> preenchida.</li>
       <li><code>DATA/HORA AGENDA</code>: data e hora do agendamento.</li>
       <li><code>DIVERGÊNCIA DOS PEDIDOS</code>: define o tipo da divergência. Se citar tributo, ICMS, IPI, NCM, CFOP ou termos parecidos, a senha é <b>tributária</b>. Com outro texto, é <b>comercial</b>.</li>
@@ -222,7 +232,7 @@
       <li><b>Categorias por tempo</b>: tempo médio, em horas:minutos (com os dias na frente a partir de 24 horas, ex.: <code>1d 02:30</code>), entre o início da tratativa (<code>INI DIV</code> ou, sem ele, a agenda) e a resolução. Só entram divergências já resolvidas. Um painel para cada tipo de divergência.</li>
       <li><b>Em aberto</b>: NFs que não estão Resolvidas nem Recusadas (e sem <code>FIM DIV</code> na planilha). <b>Fora do prazo</b>: as que precisam de prioridade, de avaliação de recusa ou de recusa. Clique no indicador para ver a lista.</li>
       <li><b>Evolução das divergências</b>: quantas NFs divergentes por dia (ou por semana, em períodos longos), separadas em comerciais e tributárias, e a comparação dos últimos 7 dias com os 7 anteriores.</li>
-      <li><b>Motivos mais frequentes</b>: o texto de DIVERGÊNCIA DOS PEDIDOS vira um motivo padrão (Preço, Quantidade, ICMS / ST, NCM...), com a porcentagem e o acumulado. <b>Fornecedores reincidentes</b>: fornecedor com o mesmo motivo 3 vezes ou mais no período filtrado. Os motivos e as palavras de cada um ficam em <code>MOTIVOS</code> no <code>CONFIG</code>.</li>
+      <li><b>Fornecedores reincidentes</b>: o texto de DIVERGÊNCIA DOS PEDIDOS vira um motivo padrão (Preço, Quantidade, ICMS / ST, NCM...), e aparece o fornecedor com o mesmo motivo 3 vezes ou mais no período filtrado. Os motivos e as palavras de cada um ficam em <code>MOTIVOS</code> no <code>CONFIG</code>.</li>
     </ul>
     <h3>Prazos, prioridade e recusa</h3>
     <p>O prazo conta a partir do início do chamado (<code>INI DIV</code> da planilha; sem ele, a hora em que o status virou Chamado aberto; sem ela, a agenda). <b>Comercial: 1 hora. Tributária: 3 horas.</b> Passou disso sem solução, a NF fica vermelha com <b>Pedir prioridade</b>. Depois de pedir prioridade, de 30 minutos a 1 hora sem solução, ela mostra <b>Avaliar recusa</b> e depois <b>Recusar NF</b>. Os alertas no topo da página e o número no título da aba do navegador mostram quantas NFs precisam de ação. O painel atualiza os prazos sozinho a cada 30 segundos.</p>

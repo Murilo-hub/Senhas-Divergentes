@@ -1376,6 +1376,65 @@ tr.recusada td {
   margin-top: 3px;
 }
 
+/* Quadro "Exportar Excel" da Base detalhada */
+.quadro-exportar {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid color-mix(in srgb, var(--pri) 30%, var(--bd));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pri) 5%, var(--card));
+}
+
+.exp-campos,
+.exp-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
+.exp-acoes {
+  align-items: center;
+}
+
+.exp-campos input[type="date"] {
+  font-size: 13.5px;
+  padding: 7px 10px;
+}
+
+.exp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mu);
+  cursor: pointer;
+}
+
+.exp-check input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--pri);
+}
+
+/* Fornecedores reincidentes: cartões lado a lado */
+.lista-reinc {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+}
+
+.lista-reinc .reinc {
+  margin-bottom: 0;
+}
+
+.lista-reinc > p {
+  grid-column: 1 / -1;
+}
+
 /* Botão "Mostrar mais" embaixo da tabela */
 .mais {
   display: block;
