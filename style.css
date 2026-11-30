@@ -630,53 +630,6 @@ button.kpi:hover {
   .kpi.alerta, .prazo.recusar, .prazo.vencido { animation: none; }
 }
 
-/* Faixa de alertas de prazo no topo (some quando não há nada para fazer) */
-.alertas {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border-radius: var(--raio);
-  border: 1px solid color-mix(in srgb, var(--abx) 40%, var(--bd));
-  background: color-mix(in srgb, var(--abx) 7%, var(--card));
-}
-
-.alertas:empty {
-  display: none;
-}
-
-.alerta-titulo {
-  font-weight: 700;
-  color: var(--abx);
-  margin-right: 4px;
-}
-
-.alerta-titulo::before {
-  content: "⚠ ";
-}
-
-.alerta-item {
-  font-size: 13px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  box-shadow: none;
-}
-
-.alerta-item b {
-  font-variant-numeric: tabular-nums;
-}
-
-.alerta-item.recusar { background: var(--abx); border-color: var(--abx); color: #fff; }
-.alerta-item.vencido { color: var(--abx); border-color: color-mix(in srgb, var(--abx) 50%, var(--bd)); }
-.alerta-item.avaliar { color: var(--tri); border-color: color-mix(in srgb, var(--tri) 50%, var(--bd)); }
-.alerta-item.atencao { color: var(--tri); }
-
-:root[data-theme="dark"] .alerta-item.recusar { color: #1a0a0a; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .alerta-item.recusar { color: #1a0a0a; }
-}
 
 .kpi b {
   display: block;
@@ -1369,11 +1322,64 @@ tr.recusada td {
   background: color-mix(in srgb, var(--abx) 8%, var(--card));
 }
 
-.btn-email {
-  display: block;
-  font-size: 12px;
-  padding: 3px 0;
-  margin-top: 3px;
+
+/* Quadro "Exportar Excel" da Base detalhada */
+.quadro-exportar {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid color-mix(in srgb, var(--pri) 30%, var(--bd));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pri) 5%, var(--card));
+}
+
+.exp-campos,
+.exp-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
+.exp-acoes {
+  align-items: center;
+}
+
+.exp-campos input[type="date"] {
+  font-size: 13.5px;
+  padding: 7px 10px;
+}
+
+.exp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mu);
+  cursor: pointer;
+}
+
+.exp-check input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--pri);
+}
+
+/* Fornecedores reincidentes: cartões lado a lado */
+.lista-reinc {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+}
+
+.lista-reinc .reinc {
+  margin-bottom: 0;
+}
+
+.lista-reinc > p {
+  grid-column: 1 / -1;
 }
 
 /* Botão "Mostrar mais" embaixo da tabela */
