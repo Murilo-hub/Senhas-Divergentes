@@ -33,11 +33,6 @@ const CONFIG = {
   AVISO_ANTES_MIN: 15,          // tantos minutos antes do prazo a NF fica amarela ("vence em breve")
   PRAZO_RECUSA_MIN: 60,         // depois de pedir prioridade: sem solução em tanto tempo, recusar a NF
   AVISO_RECUSA_MIN: 30,         // depois de pedir prioridade: a partir daqui já mostra "avaliar recusa"
-  // E-mail de prioridade (abre no Outlook ou no programa de e-mail padrão). Separe vários endereços com vírgula.
-  EMAIL_PRIORIDADE: {
-    com: { para: '', cc: '' },  // responsáveis pelos chamados comerciais
-    tri: { para: '', cc: '' }   // responsáveis pelos chamados tributários
-  },
   // Motivo padronizado da divergência, pelo texto de DIVERGÊNCIA DOS PEDIDOS (minúsculo, sem acento). Vale o primeiro que casar.
   MOTIVOS: [
     ['ICMS / ST',          '\\b(icms|st|substituicao tributaria|mva|difal|fcp)\\b'],
@@ -230,24 +225,13 @@ function seletorStatus(d){
   return `<select class="sel-status st-${d.status || 'sem'}" data-status="${esc(d.id)}" aria-label="Status da NF ${esc(d.nf)}" title="${esc(tit)}">`
     + ops.map(v => `<option value="${v}"${v === d.status ? ' selected' : ''}>${STATUS[v]}</option>`).join('') + '</select>';
 }
-function emailPrioridade(d){ // abre o e-mail de prioridade já preenchido
-  const dest = CONFIG.EMAIL_PRIORIDADE[d.tipo] || CONFIG.EMAIL_PRIORIDADE.com || {}, ini = inicioPrazo(d);
-  const assunto = `PRIORIDADE - Chamado ${d.chamado || '(sem número)'} - NF ${d.nf} - ${d.fornecedor} - divergência ${NOME_TIPO[d.tipo].toLowerCase()}`;
-  const corpo = ['Prezados,', '',
-    `Solicitamos prioridade no chamado ${d.chamado || '(sem número)'}, referente à divergência ${NOME_TIPO[d.tipo].toLowerCase()} abaixo, que segue sem solução` + (ini ? ` há ${minutos((new Date() - ini) / 6e4)}.` : '.'), '',
-    'Senha: ' + d.senha, 'NF: ' + d.nf, 'Fornecedor: ' + d.fornecedor, 'Categoria: ' + (d.categoria === SEM_CATEGORIA ? '-' : d.categoria),
-    'Agenda: ' + (dataHoraBR(d.agenda) || '-'), 'Divergência: ' + (d.descricao || '-'), '',
-    `Sem retorno em até ${CONFIG.PRAZO_RECUSA_MIN} minutos, a NF será recusada.`, '', 'Atenciosamente,'].join('\n');
-  const q = [dest.cc && 'cc=' + encodeURIComponent(dest.cc), 'subject=' + encodeURIComponent(assunto), 'body=' + encodeURIComponent(corpo)].filter(Boolean).join('&');
-  const a = document.createElement('a'); a.href = 'mailto:' + encodeURIComponent(dest.para || '').replace(/%2C/gi, ',') + '?' + q; a.click();
-}
 function codigoDoCD(t){ // texto da coluna CD -> código de um dos CDS do CONFIG ('' se não for nenhum)
   const n = ' ' + norm(t) + ' ';
   return CONFIG.CDS.find(c => n.includes(' ' + norm(c.codigo) + ' ') || (c.nome && n.includes(' ' + norm(c.nome) + ' ')))?.codigo || '';
 }
 const nomesCDs = () => CONFIG.CDS.map(c => c.codigo + ' ' + c.nome).join(', ');
 const nomeDoCD = cod => { const c = CONFIG.CDS.find(x => x.codigo === cod); return c ? c.codigo + ' ' + c.nome : cod; };
-const doCD = d => !FILTRO.cd || d.cdCod === FILTRO.cd; // a NF é do CD escolhido no topo?
+const doCD = d => !FILTRO.cd || d.cdCod === FILTRO.cd; // a NF é do CD escolhido no topo? (usado na exportação)
 const inicioDe = d => d.inicio || d.agenda; // conta do INI DIV da planilha; sem ele, da data/hora da agenda
 const horas = d => inicioDe(d) && d.resolucao ? Math.max(0, (d.resolucao - inicioDe(d)) / 36e5) : null; // tempo até encerrar (resolvida ou recusada), em horas
 const hh = n => { // duração em horas -> "10:54" (horas:minutos); a partir de 24 h, com os dias na frente: "8d 18:00"
@@ -791,7 +775,7 @@ async function buscarNovidades(){ // traz o que os colegas gravaram desde a últ
   } catch(e){ falhaBanco(e, true); }
 }
 function redesenharSemAtrapalhar(){ // redesenha, mas não mexe na tabela enquanto alguém digita ou escolhe algo nela
-  recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharAlertas(); desenharPainel(); desenharCategorias();
+  recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }
 function explicarErroBanco(e){ // traduz os erros para o que a pessoa pode fazer
@@ -865,18 +849,7 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
 }
 
 /* ===== 4) DESENHO DA TELA ===== */
-function redesenhar(){ recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharAlertas(); desenharPainel(); desenharBase(); desenharCategorias(); }
-function desenharAlertas(){ // faixa de alerta no topo e contador no título da aba do navegador (todas as NFs do CD escolhido, sem os outros filtros)
-  const ab = todas().filter(d => !d.resolucao && doCD(d)), cont = n => ab.filter(d => prazo(d).nivel === n).length;
-  const rec = cont('recusar'), ven = cont('vencido'), aval = cont('avaliar'), ate = cont('atencao'), urg = rec + ven + aval;
-  document.title = (urg ? '(' + urg + ') ' : '') + 'Senhas divergentes';
-  const item = (n, sit, txt, cls) => n ? `<button type="button" class="alerta-item ${cls}" data-sit="${sit}"><b>${n}</b> ${txt}</button>` : '';
-  $('alertas').innerHTML = !(urg + ate) ? '' : `<span class="alerta-titulo">${urg ? 'Atenção agora' : 'Vencem em breve'}</span>`
-    + item(rec, 'recusar', rec === 1 ? 'NF para recusar' : 'NFs para recusar', 'recusar')
-    + item(ven, 'pedir', ven === 1 ? 'NF passou do prazo: pedir prioridade' : 'NFs passaram do prazo: pedir prioridade', 'vencido')
-    + item(aval, 'recusar', (aval === 1 ? 'NF' : 'NFs') + ' com prioridade há mais de ' + minutos(CONFIG.AVISO_RECUSA_MIN) + ': avaliar recusa', 'avaliar')
-    + item(ate, 'abertas', (ate === 1 ? 'NF vence' : 'NFs vencem') + ' em até ' + minutos(CONFIG.AVISO_ANTES_MIN), 'atencao');
-}
+function redesenhar(){ recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); }
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
     <div class="tr"><div class="fl ${cls}" style="width:${max ? valor / max * 100 : 0}%"></div></div>${extra || ''}</div>`;
@@ -1011,8 +984,7 @@ function desenharBase(){
     const celPrazo = p.nivel === 'fim' ? `<span class="fim">${STATUS[d.status]}</span><span class="prazo-det">${d.resolucao ? dataHoraBR(d.resolucao) : ''}${tempo ? ' · ' + tempo : ''}</span>`
       : !p.nivel ? '<span class="vazio">Sem data</span>'
       : `<span class="prazo ${p.nivel}">${p.texto}</span><span class="prazo-det">${p.det}${tempo ? ' · ' + tempo : ''}</span>`
-        + (p.nivel === 'vencido' ? `<button type="button" class="btn-prioridade" data-prioridade="${esc(d.id)}" title="Muda o status para Prioridade solicitada e abre o e-mail">Pedir prioridade ✉</button>` : '')
-        + (d.status === 'prioridade' ? `<button type="button" class="link btn-email" data-email="${esc(d.id)}" title="Abrir o e-mail de prioridade de novo">✉ e-mail</button>` : '');
+        + (p.nivel === 'vencido' ? `<button type="button" class="btn-prioridade" data-prioridade="${esc(d.id)}" title="Muda o status para Prioridade solicitada">Marcar prioridade solicitada</button>` : '');
     const tipo = d.tipoArquivo === 'nd' ? seletorTipo(d) : `<span class="tag ${d.tipo}" title="${esc((d.descricao ? 'Divergência: ' + d.descricao + '\nMotivo: ' + d.motivo + '\n' : '') + (d.tipoPorColuna ? 'Definido pelas colunas INI/FIM DIV (divergência sem texto)' : d.tipo === 'nd' ? 'DIVERGÊNCIA DOS PEDIDOS e colunas INI/FIM DIV vazias' : 'Definido pelo texto de DIVERGÊNCIA DOS PEDIDOS'))}">${NOME_TIPO[d.tipo]}${d.tipoPorColuna ? '*' : ''}</span>`;
     return `<tr class="${d.resolucao ? (recusada(d) ? 'recusada' : '') : 'aberta nv-' + (p.nivel || 'sem')}">`
       + `<td data-rot="Status">${seletorStatus(d)}</td>`
@@ -1046,7 +1018,7 @@ async function definirDados(registros, origem, real = false){ // real: veio de u
   if(real && BANCO.ok) await enviarPendentes();
 }
 function alterou(d){ // depois de uma escolha na tela: recalcula, guarda no banco e redesenha o painel
-  marcar(d); aplicar(d); if(BANCO.ok && HIST.has(d.id)) salvarBanco(); desenharAlertas(); desenharPainel(); desenharBanco();
+  marcar(d); aplicar(d); if(BANCO.ok && HIST.has(d.id)) salvarBanco(); desenharPainel(); desenharBanco();
 }
 
 /* ===== 5) EVENTOS E INÍCIO ===== */
@@ -1060,24 +1032,22 @@ $('arq').onchange = e => e.target.files[0] && carregarArquivo(e.target.files[0])
 $('btnVazio').onclick = () => $('arq').click();
 ['fCD','fPeriodo','fDe','fAte','fTurno','fCat','fSit','fForn'].forEach(id => $(id).onchange = () => { LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); });
 $('fLimpar').onclick = () => { $('fPeriodo').value = 'tudo'; $('fDe').value = $('fAte').value = $('fTurno').value = $('fCat').value = $('fSit').value = $('fForn').value = ''; lerFiltros(); redesenhar(); };
-function irParaBase(sit, forn){ // atalho dos alertas, indicadores e reincidentes: filtra e abre a Base detalhada
+function irParaBase(sit, forn){ // atalho dos indicadores e dos reincidentes: filtra e abre a Base detalhada
   if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn;
   lerFiltros(); redesenhar(); document.querySelector('.tab[data-aba="base"]').click(); }
-$('alertas').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit); };
 $('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit); };
 $('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn); };
 $('btnExportar').onclick = abrirExportar;
 $('expGerar').onclick = exportarExcel;
 $('expFechar').onclick = () => $('quadroExportar').classList.add('hidden');
 $('maisBase').onclick = () => { LIMITE_BASE += CONFIG.MAX_LINHAS_BASE; desenharBase(); };
-$('corpo').onclick = e => { // botões da coluna Prazo
-  const b = e.target.closest('[data-prioridade],[data-email]'); if(!b) return;
-  const d = acharRegistro(b.dataset.prioridade || b.dataset.email); if(!d) return;
-  if(b.dataset.prioridade){ definirStatus(d, 'prioridade'); alterou(d); desenharBase(); }
-  emailPrioridade(d);
+$('corpo').onclick = e => { // botão da coluna Prazo: atalho para mudar o status para Prioridade solicitada
+  const b = e.target.closest('[data-prioridade]'); if(!b) return;
+  const d = acharRegistro(b.dataset.prioridade); if(!d) return;
+  definirStatus(d, 'prioridade'); alterou(d); desenharBase();
 };
-setInterval(() => { // a cada 30 s, atualiza prazos e alertas (a tabela só se ninguém estiver digitando nela)
-  if(!todas().length) return; desenharAlertas(); desenharPainel();
+setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém estiver digitando nela)
+  if(!todas().length) return; desenharPainel();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }, 30000);
 $('fVisao').onclick = e => { const v = e.target.dataset?.visao; if(v){ VISAO = v; redesenhar(); } };
@@ -1112,7 +1082,6 @@ $('corpo').onchange = e => {
   if('status' in c.dataset){ // status do chamado: guarda o horário de cada etapa (navegador e banco)
     const d = acharRegistro(c.dataset.status); if(!d) return;
     definirStatus(d, c.value); alterou(d); desenharBase();
-    if(c.value === 'prioridade') emailPrioridade(d); // pedir prioridade já abre o e-mail
   }
 };
 $('corpo').onkeydown = e => { if(e.key === 'Enter' && e.target.classList.contains('in-chamado')) e.target.blur(); }; // Enter confirma o chamado
