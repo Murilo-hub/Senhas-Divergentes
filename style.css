@@ -588,7 +588,7 @@ summary:focus-visible {
 
 .kpi {
   display: flex;
-  flex-direction: column-reverse; /* rótulo em cima, número embaixo */
+  flex-direction: column; /* rótulo em cima, número no meio, detalhe embaixo */
   gap: 6px;
   background: var(--card);
   border: 1px solid var(--bd);
@@ -1255,6 +1255,27 @@ tr.recusada td {
   .tab-base tr.nv-aguardando { box-shadow: inset 4px 0 0 var(--tri); }
 }
 
+@media (max-width: 600px) {
+  .dias {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .dias button {
+    flex: 1 0 auto;
+  }
+
+  .campo-metrica {
+    margin-left: 0;
+  }
+
+  .filtros > *,
+  .filtros select,
+  .filtros input {
+    min-width: 0;
+  }
+}
+
 @media (max-width: 420px) {
   .tab-base tr {
     grid-template-columns: 1fr;
@@ -1322,6 +1343,441 @@ tr.recusada td {
   background: color-mix(in srgb, var(--abx) 8%, var(--card));
 }
 
+
+/* ---------------------------------------------------------------------
+   NAVEGAÇÃO E FILTROS: o que está selecionado fica sempre visível
+   --------------------------------------------------------------------- */
+
+/* Campo de filtro em uso: borda e fundo na cor principal */
+.campo.ativo > span,
+.campo.ativo label > span {
+  color: var(--pri);
+}
+
+.campo.ativo select,
+.campo.ativo input,
+.campo.datas.ativo input {
+  border-color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 8%, var(--card));
+  font-weight: 600;
+}
+
+/* Dias da semana: botões que ficam marcados */
+.dias {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--soft);
+  border-radius: 10px;
+}
+
+.dias button {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--mu);
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  min-height: 30px;
+}
+
+.dias button[aria-pressed="true"] {
+  background: var(--pri);
+  color: #fff;
+  font-weight: 600;
+}
+
+.campo.ativo .dias {
+  outline: 1px solid var(--pri);
+}
+
+/* Botões de duas opções (Corrido / Útil, Base / Histórico): a escolhida fica destacada */
+.visao button[aria-pressed="true"],
+.visao button.on {
+  background: var(--card);
+  color: var(--pri);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .14);
+}
+
+.campo-metrica {
+  margin-left: auto;
+}
+
+/* Faixa "Filtros ativos" com as etiquetas */
+.filtros-ativos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: -6px 0 14px;
+  min-height: 28px;
+  font-size: 13px;
+}
+
+.fa-rot {
+  color: var(--mu);
+  font-weight: 500;
+}
+
+.chip-filtro {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 10%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.chip-filtro span {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  background: color-mix(in srgb, var(--pri) 16%, transparent);
+}
+
+.chip-filtro:hover span {
+  background: var(--pri);
+  color: #fff;
+}
+
+/* Indicador selecionado (filtrando): borda grossa na cor dele e marca "✓ filtrando" */
+.kpi.sel {
+  border: 2px solid var(--cor);
+  background: color-mix(in srgb, var(--cor) 9%, var(--card));
+  padding: 15px 17px;
+}
+
+.kpi small {
+  color: var(--mu);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.kpi-filtro {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cor);
+}
+
+/* Barra "← Voltar" na Base detalhada, quando se chega por um atalho */
+.barra-voltar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  border-radius: var(--raio);
+  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
+  background: color-mix(in srgb, var(--pri) 7%, var(--card));
+}
+
+.btn-voltar {
+  font-weight: 600;
+  color: var(--pri);
+  border-color: color-mix(in srgb, var(--pri) 45%, var(--bd));
+}
+
+/* Abas: a atual também é anunciada para leitores de tela (aria-selected) */
+.abas .tab[aria-selected="true"] {
+  color: var(--pri);
+}
+
+/* ---------------------------------------------------------------------
+   PAINEL: fornecedores, gráficos e tabelas novas
+   --------------------------------------------------------------------- */
+.controles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nota-mini {
+  font-size: 12px;
+  margin: 8px 0 16px;
+}
+
+/* Top fornecedores: nome clicável, tempo médio e linha do fornecedor filtrado */
+.nome-forn {
+  padding: 0;
+  font-weight: 500;
+  color: var(--tx);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nome-forn:hover {
+  color: var(--pri);
+  text-decoration: underline;
+  background: transparent;
+}
+
+.forn-row.sel {
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin-left: -8px;
+  margin-right: -8px;
+  background: color-mix(in srgb, var(--pri) 7%, transparent);
+  box-shadow: inset 3px 0 0 var(--pri);
+}
+
+.t-medio {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-medio small {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+.fl.tempo   { background: var(--pri); }
+.fl.corrido { background: color-mix(in srgb, var(--mu) 55%, transparent); }
+.fl.util    { background: var(--ok); }
+
+/* Gráfico de dispersão: fornecedores (quantidade × tempo médio) */
+.dispersao {
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+  display: block;
+}
+
+.dispersao .base { stroke: var(--bd); }
+.dispersao .mediana { stroke: var(--mu); stroke-dasharray: 4 4; opacity: .6; }
+.dispersao .quad-crit { fill: color-mix(in srgb, var(--abx) 6%, transparent); }
+.dispersao .quad-rot { fill: var(--abx); font-size: 11px; font-weight: 600; }
+.dispersao .eixo { fill: var(--mu); font-size: 10.5px; }
+.dispersao .eixo-rot { fill: var(--mu); font-size: 11px; font-weight: 500; }
+.dispersao .pt { cursor: pointer; stroke: var(--card); stroke-width: 1.5; opacity: .85; transition: opacity .15s; }
+.dispersao .pt:hover, .dispersao .pt:focus { opacity: 1; stroke: var(--tx); outline: none; }
+.dispersao .pt.crit   { fill: var(--abx); }
+.dispersao .pt.lento  { fill: var(--tri); }
+.dispersao .pt.muitas { fill: var(--com); }
+.dispersao .pt.ok     { fill: var(--mu); }
+.dispersao .pt.sel    { stroke: var(--pri); stroke-width: 3; opacity: 1; }
+.dispersao .pt-nome   { fill: var(--tx); font-size: 10.5px; font-weight: 600; }
+
+/* Desempenho do fornecedor filtrado */
+.mini-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--mu);
+}
+
+.mini-kpis b {
+  color: var(--tx);
+  font-size: 16px;
+  margin-right: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-simples {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.tab-simples td small {
+  font-size: 11.5px;
+}
+
+.tabela-rolavel {
+  overflow-x: auto;
+  margin-top: 14px;
+}
+
+.tabela-rolavel .tab-simples {
+  min-width: 620px;
+}
+
+/* Evolução: sábados e domingos em destaque e dia da semana embaixo da data */
+.coluna.fds .rot {
+  color: var(--tri);
+  font-weight: 600;
+}
+
+.rot em {
+  font-style: normal;
+  color: var(--mu);
+  opacity: .8;
+}
+
+.coluna {
+  box-sizing: border-box; /* o espaço do rótulo fica dentro da altura do gráfico (não sobe sobre o título) */
+}
+
+.colunas:not(.horas) .coluna {
+  padding-bottom: 30px;
+}
+
+/* Dia da semana com a maior média */
+.dia-row.maior .top span {
+  font-weight: 700;
+  color: var(--abx);
+}
+
+.dia-row .top small {
+  font-weight: 400;
+  color: var(--mu);
+}
+
+/* Faixas de horário de abertura: verde dentro, âmbar perto do fim, vermelho fora, cinza fim de semana/feriado */
+.bola {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.f-dentro.bola, .pilha.f-dentro   { background: var(--ok); }
+.f-fim.bola, .pilha.f-fim         { background: var(--tri); }
+.f-fora.bola, .pilha.f-fora       { background: var(--abx); }
+.f-naoUtil.bola, .pilha.f-naoUtil { background: var(--mu); }
+
+.faixa-row {
+  margin-bottom: 16px;
+}
+
+.barra-dupla {
+  display: grid;
+  grid-template-columns: 52px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.barra-dupla .tr {
+  margin-top: 0;
+}
+
+.barra-dupla b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rot-b {
+  color: var(--mu);
+}
+
+/* Categoria: confiança média (percentual) e baixa ("⚠ Conferir") */
+.selo-conferir,
+.selo-media {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 1px 8px;
+  cursor: help;
+}
+
+.selo-conferir {
+  color: #fff;
+  background: var(--tri);
+}
+
+.selo-media {
+  color: var(--tri);
+  background: color-mix(in srgb, var(--tri) 14%, transparent);
+}
+
+.sel-cat.conf-baixa {
+  border-color: var(--tri);
+  border-style: solid;
+  background: color-mix(in srgb, var(--tri) 8%, var(--card));
+}
+
+:root[data-theme="dark"] .selo-conferir { color: #1a1000; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .selo-conferir { color: #1a1000; }
+}
+
+/* Prévia do e-mail de prioridade */
+.dlg-email {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  padding: 20px 22px;
+  color: var(--tx);
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: var(--raio);
+  box-shadow: var(--sombra2);
+}
+
+.dlg-email::backdrop {
+  background: rgba(10, 15, 28, .45);
+}
+
+.em-campo {
+  display: flex;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.em-campo input,
+.em-campo textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.em-campo textarea {
+  resize: vertical;
+  line-height: 1.5;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  color: var(--tx);
+}
+
+.em-avisos {
+  margin: 0 0 12px;
+  padding: 10px 14px 10px 30px;
+  font-size: 13px;
+  border-radius: 10px;
+  color: var(--tx);
+  background: color-mix(in srgb, var(--tri) 12%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--tri) 40%, var(--bd));
+}
+
+.em-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.txt-alerta {
+  color: var(--abx);
+  font-weight: 500;
+}
 
 /* Quadro "Exportar Excel" da Base detalhada */
 .quadro-exportar {
@@ -1500,6 +1956,8 @@ code {
     max-width: none;
   }
 
+  .campo:has(> .dias),
+  .campo-metrica,
   .campo.datas,
   .campo:has(> .f-cat),
   .campo-visao {

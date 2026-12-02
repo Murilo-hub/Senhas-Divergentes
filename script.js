@@ -11,6 +11,14 @@ const CONFIG = {
     intervaloSeg: 15,           // de quantos em quantos segundos buscar o que os colegas alteraram
     emailPadrao: 'divergencias@assai.com' // usuário único do time: já vem preenchido no login (só falta a senha)
   },
+  // E-mail de prioridade: abre no Outlook na Web (no navegador), sem depender do Outlook instalado.
+  // Os responsáveis de cada categoria vêm do arquivo de responsáveis (aba Categorias). A ADM vai sempre em cópia;
+  // a ADM Tributária, quando a divergência é tributária. Vários endereços: separe com ponto e vírgula.
+  EMAIL: {
+    outlookWeb: 'https://outlook.office.com/mail/deeplink/compose',
+    adm: '',                    // ex.: 'adm.recebimento@assai.com.br'
+    admTributaria: ''           // ex.: 'adm.tributario@assai.com.br'
+  },
   TOP_N: 10,                    // quantos itens mostrar em cada ranking
   METRICA_TEMPO: 'media',       // 'media' ou 'mediana' (tempo de resolução por categoria, em horas)
   // CDs que usam o painel: só entram linhas destes CDs (pelo número ou pelo nome, sem acento e sem maiúsculas).
@@ -48,6 +56,16 @@ const CONFIG = {
     ['Pedido',             '\\b(pedido\\w*|cancelad\\w*)\\b'],
     ['Prazo de pagamento', '\\b(prazo|condicao|pagamento|vencimento|boleto)\\b']
   ],
+  // Expediente do Comercial e do Tributário, usado no "tempo útil" e nas faixas de horário de abertura dos chamados
+  EXPEDIENTE: { ini: 8, fim: 18, pertoDoFim: 16 },  // das 08h às 18h; a partir das 16h conta como "perto do fim do expediente"
+  // Dias úteis: segunda a sexta, menos os feriados. Os nacionais de data fixa e os móveis marcados abaixo são calculados sozinhos.
+  FERIADOS: {
+    fixos: ['01/01', '21/04', '01/05', '07/09', '12/10', '02/11', '15/11', '20/11', '25/12'],
+    carnaval: true, sextaSanta: true, corpusChristi: true,   // feriados móveis (mude para false se o setor trabalha)
+    extras: []                  // estaduais, municipais ou pontes: 'dd/mm' (todo ano) ou 'dd/mm/aaaa'. Ex.: ['25/01', '09/07']
+  },
+  // Confiança da categoria automática: parte dos produtos do fornecedor (ou das escolhas do time) na categoria sugerida
+  CONFIANCA: { alta: 0.8, media: 0.6 },   // 80% ou mais: alta; de 60% a 80%: média; abaixo de 60%: "⚠ Conferir"
   REINCIDENCIA_MIN: 3,          // fornecedor com o mesmo motivo tantas vezes (no período filtrado) aparece como reincidente
   // Turnos do filtro do topo, pela hora da DATA/HORA AGENDA. Quando fim é menor que ini, o turno passa da meia-noite.
   TURNOS: [
@@ -131,7 +149,9 @@ const CONFIG = {
     nf:          ['nf','nota fiscal','numero nf','numero da nf','n nf'],
     cnpj:        ['cnpj','cnpj fornecedor','cnpj do fornecedor','cnpj emitente'],
     categoria:   ['categoria','categoria do produto'],
-    resolucao:   ['data resolucao','data de resolucao','resolucao','data solucao']
+    resolucao:   ['data resolucao','data de resolucao','resolucao','data solucao'],
+    // chegada do veículo (para o "tempo de espera no pátio" do e-mail de prioridade)
+    chegada:     ['chegada','data hora chegada','data chegada','hora chegada','chegada veiculo','entrada','data entrada','entrada patio','portaria','data portaria','entrada portaria']
   },
   OBRIGATORIAS: ['senha','agenda','cd','fornecedor','divergencia'],
   // Arquivo de produtos (Excel ou CSV) da aba Categorias: liga o fornecedor (pelo nome ou CNPJ) a uma categoria.
@@ -167,8 +187,13 @@ let VISAO = 'base';        // o que o painel mostra: 'base' (base carregada) ou 
 let TEM_RESOLUCAO = false; // a planilha carregada tem a coluna opcional de resolução?
 const SEM_CATEGORIA = '(sem categoria)';
 const todas = () => VISAO === 'hist' && BANCO.ok ? [...HIST.values()] : DADOS; // senhas da visão escolhida (base ou histórico)
-const visiveis = () => todas().filter(passaFiltro); // senhas que o painel mostra: as da visão, com os filtros do topo
-const temCategoria = () => visiveis().some(d => d.categoria !== SEM_CATEGORIA); // alguma NF já tem categoria (da planilha ou escolhida)?
+// Ciclo de desenho: a lista filtrada e o prazo de cada NF são calculados uma vez por atualização da tela, e não a cada uso.
+let CICLO = { agora: new Date(), vis: null, prazos: new WeakMap() };
+function novoCiclo(){ CICLO = { agora: new Date(), vis: null, prazos: new WeakMap() }; }
+const visiveis = () => CICLO.vis || (CICLO.vis = todas().filter(passaFiltro)); // senhas que o painel mostra: as da visão, com os filtros do topo
+const prazoC = d => { let p = CICLO.prazos.get(d); if(!p){ p = prazo(d, CICLO.agora); CICLO.prazos.set(d, p); } return p; };
+const FORA_DO_PRAZO = new Set(['vencido', 'avaliar', 'recusar']);
+let CAT_SUJO = true; // categorias precisam ser recalculadas (arquivo de PLUs, regras ou escolhas do time mudaram)
 const acharRegistro = id => HIST.get(id) || DADOS.find(x => x.id === id);
 // Cada registro guarda o que veio da planilha (…Arquivo) e o que foi escolhido na tela (…Manual).
 // Esta função calcula o que aparece: o que a planilha diz vale mais que a escolha manual.
@@ -178,6 +203,8 @@ function aplicar(d){
   d.categoriaAuto = manual || plan ? null : categoriaAutomatica(d); // sugestão (arquivo de produtos ou regra)
   d.categoria = manual || plan || d.categoriaAuto?.cat || canonCategoria(d.categoriaArquivo) || SEM_CATEGORIA;
   d.categoriaOrigem = d.categoriaManual ? 'manual' : plan ? 'planilha' : d.categoriaAuto?.origem || (d.categoriaArquivo ? 'planilha' : '');
+  d.confianca = manual ? { nivel: 'manual', pct: 1, det: 'Escolhida na tela' } : plan ? { nivel: 'alta', pct: 1, det: 'Veio da planilha' }
+    : d.categoriaAuto ? { nivel: nivelConfianca(d.categoriaAuto.conf), pct: d.categoriaAuto.conf, det: d.categoriaAuto.det || '' } : null;
   d.chamado = d.chamadoManual || '';
   // Status: o escolhido na tela; FIM DIV da planilha encerra como Resolvida (a não ser que alguém tenha marcado recusa)
   d.status = FINAIS.has(d.statusManual) ? d.statusManual : d.resolucaoArquivo || d.resolucaoManual ? 'resolvida' : (d.statusManual || (d.chamado ? 'chamado' : ''));
@@ -232,8 +259,52 @@ function codigoDoCD(t){ // texto da coluna CD -> código de um dos CDS do CONFIG
 const nomesCDs = () => CONFIG.CDS.map(c => c.codigo + ' ' + c.nome).join(', ');
 const nomeDoCD = cod => { const c = CONFIG.CDS.find(x => x.codigo === cod); return c ? c.codigo + ' ' + c.nome : cod; };
 const doCD = d => !FILTRO.cd || d.cdCod === FILTRO.cd; // a NF é do CD escolhido no topo? (usado na exportação)
-const inicioDe = d => d.inicio || d.agenda; // conta do INI DIV da planilha; sem ele, da data/hora da agenda
-const horas = d => inicioDe(d) && d.resolucao ? Math.max(0, (d.resolucao - inicioDe(d)) / 36e5) : null; // tempo até encerrar (resolvida ou recusada), em horas
+const inicioDe = d => d.inicio || d.agenda; // usado só para mostrar "aberta há" (sem INI DIV, conta da agenda)
+// Início para as MÉDIAS de tempo: INI DIV da planilha; sem ele, a hora em que o status virou "Chamado aberto" no painel.
+// Sem nenhum dos dois, a NF fica fora das médias (a agenda pode ser horas antes do chamado e inflaria o tempo).
+const inicioTempo = d => d.inicio || d.chamadoEm || null;
+const horas = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? (d.resolucao - i) / 36e5 : null; }; // tempo corrido até encerrar, em horas
+const horasUteis = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? minutosUteis(i, d.resolucao) / 60 : null; }; // só dentro do expediente
+let METRICA = (() => { try{ return localStorage.getItem('painel-senhas-metrica') === 'util' ? 'util' : 'corrido'; } catch(e){ return 'corrido'; } })();
+const tempoDe = d => METRICA === 'util' ? horasUteis(d) : horas(d); // tempo usado nas médias, conforme a escolha "Corrido / Útil"
+const NOME_METRICA = { corrido: 'tempo corrido', util: 'tempo útil (expediente)' };
+function mediaTempo(lista){ // média só dos chamados RESOLVIDOS com início registrado; informa quantos ficaram de fora
+  let soma = 0, n = 0, semInicio = 0;
+  for(const d of lista){ if(d.status !== 'resolvida') continue; const t = tempoDe(d); if(t == null){ semInicio++; continue; } soma += t; n++; }
+  return { media: n ? soma / n : null, n, semInicio };
+}
+
+/* ===== Expediente: dias úteis, feriados e tempo útil ===== */
+const chaveDia = d => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+const FERIADOS_ANO = new Map();
+function pascoa(a){ // domingo de Páscoa (algoritmo de Meeus)
+  const b = a % 19, c = Math.floor(a / 100), e = a % 100, f = Math.floor(c / 4), g = c % 4, h = Math.floor((c + 8) / 25), i = Math.floor((c - h + 1) / 3);
+  const j = (19 * b + c - f - i + 15) % 30, k = Math.floor(e / 4), l = e % 4, m = (32 + 2 * g + 2 * k - j - l) % 7, n = Math.floor((b + 11 * j + 22 * m) / 451);
+  const mes = Math.floor((j + m - 7 * n + 114) / 31), dia = ((j + m - 7 * n + 114) % 31) + 1; return new Date(a, mes - 1, dia);
+}
+function feriados(a){ // conjunto 'dd/mm' dos feriados do ano a
+  if(FERIADOS_ANO.has(a)) return FERIADOS_ANO.get(a);
+  const F = CONFIG.FERIADOS, s = new Set(F.fixos), p = pascoa(a), mov = n => s.add(chaveDia(diaSoma(p, n)));
+  if(F.carnaval){ mov(-48); mov(-47); } if(F.sextaSanta) mov(-2); if(F.corpusChristi) mov(60);
+  for(const x of F.extras || []){ const [d, m, y] = String(x).split('/'); if(!y || +y === a) s.add(d.padStart(2, '0') + '/' + m.padStart(2, '0')); }
+  FERIADOS_ANO.set(a, s); return s;
+}
+const ehDiaUtil = d => { const w = d.getDay(); return w >= 1 && w <= 5 && !feriados(d.getFullYear()).has(chaveDia(d)); };
+function minutosUteis(ini, fim){ // minutos entre ini e fim que caem no expediente (08h–18h) de dias úteis
+  if(!ini || !fim || fim <= ini) return 0;
+  const E = CONFIG.EXPEDIENTE; let total = 0;
+  for(let dia = diaSoma(ini, 0); dia < fim; dia = diaSoma(dia, 1)){
+    if(!ehDiaUtil(dia)) continue;
+    const a = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), E.ini), b = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), E.fim);
+    const s0 = Math.max(a, ini), s1 = Math.min(b, fim); if(s1 > s0) total += (s1 - s0) / 6e4; }
+  return total;
+}
+const FAIXAS = { dentro: 'Dentro do expediente', fim: 'Perto do fim do expediente', fora: 'Fora do expediente', naoUtil: 'Fim de semana ou feriado' };
+function faixaAbertura(t){ // em que faixa do expediente o chamado foi aberto
+  if(!ehDiaUtil(t)) return 'naoUtil';
+  const E = CONFIG.EXPEDIENTE, h = t.getHours() + t.getMinutes() / 60;
+  return h < E.ini || h >= E.fim ? 'fora' : h >= E.pertoDoFim ? 'fim' : 'dentro';
+}
 const hh = n => { // duração em horas -> "10:54" (horas:minutos); a partir de 24 h, com os dias na frente: "8d 18:00"
   const m = Math.round(n * 60), d = Math.floor(m / 1440), r = m % 1440;
   const t = String(Math.floor(r / 60)).padStart(2, '0') + ':' + String(r % 60).padStart(2, '0');
@@ -247,12 +318,14 @@ function seletorTipo(d){ // lista de tipo, só para NFs em que a planilha não d
     + ['nd', 'com', 'tri'].map(v => `<option value="${v}"${v === d.tipo ? ' selected' : ''}>${v === 'nd' ? 'Escolha o tipo…' : NOME_TIPO[v]}</option>`).join('')
     + '</select>';
 }
-const ORIGEM_AUTO = { regra: 'pela regra do fornecedor', cadastro: 'pelo fornecedor no arquivo de produtos' };
+const ORIGEM_AUTO = { regra: 'pela regra do fornecedor', cadastro: 'pelo fornecedor no arquivo de produtos', historico: 'pelo histórico de escolhas do time' };
+const NOME_CONF = { alta: 'Confiança alta', media: 'Confiança média', baixa: 'Confiança baixa: conferir', manual: 'Escolhida na tela' };
 function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Base detalhada
   const atual = d.categoria === SEM_CATEGORIA ? '' : d.categoria, opc = o => `<option value="${esc(o)}"${o === atual ? ' selected' : ''}>${esc(o)}</option>`;
   const cats = listaCategorias(), naLista = Object.values(cats).some(l => l.includes(atual)), auto = ORIGEM_AUTO[d.categoriaOrigem];
-  const titulo = auto ? 'Sugerida ' + auto + (d.categoriaAuto?.nome ? ' (' + d.categoriaAuto.nome + ')' : '') + ': ' + atual + '. Escolha na lista para trocar.' : (atual || 'Escolha a categoria');
-  return `<select class="sel-cat${auto ? ' auto' : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
+  const cf = d.confianca, titulo = auto ? `Sugerida ${auto}: ${atual}.\n${NOME_CONF[cf.nivel]} (${pct(cf.pct)}). ${cf.det}.\nEscolha na lista para confirmar ou trocar.` : (atual || 'Escolha a categoria');
+  const selo = auto && cf.nivel === 'baixa' ? '<span class="selo-conferir" title="' + esc(titulo) + '">⚠ Conferir</span>' : auto && cf.nivel === 'media' ? '<span class="selo-media" title="' + esc(titulo) + '">' + pct(cf.pct) + '</span>' : '';
+  return selo + `<select class="sel-cat${auto ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
     + `<option value="">Escolha a categoria…</option>`
     + (atual && !naLista ? `<optgroup label="${d.categoriaOrigem === 'planilha' ? 'Da planilha' : 'Outras'}">${opc(atual)}</optgroup>` : '') // valor fora da lista
     + Object.entries(cats).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(opc).join('')}</optgroup>`).join('')
@@ -260,12 +333,15 @@ function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Ba
 }
 
 /* ===== 1) LEITURA DA PLANILHA ===== */
-function paraData(v){ // aceita Date, número do Excel, 15/03/2026 14:30 e 2026-03-15
+let DATAS_INVALIDAS = 0; // datas com dia ou mês impossível (ex.: 31/02) na última planilha lida
+function paraData(v){ // aceita Date, número do Excel, 15/03/2026 14:30 e 2026-03-15; data impossível (31/02, 25:00) vira vazio e é contada
   if(v === '' || v == null) return null;
   if(v instanceof Date) return isNaN(v) ? null : new Date(Math.round(+v / 6e4) * 6e4); // arredonda ao minuto
   if(typeof v === 'number'){ const u = new Date(Math.round((v - 25569) * 864e5)); return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes()); }
   const s = String(v).trim(), m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:[ T]+(\d{1,2}):(\d{2}))?/);
-  if(m){ let a = +m[3]; if(a < 100) a += 2000; return new Date(a, m[2]-1, m[1], +(m[4] || 0), +(m[5] || 0)); }
+  if(m){ let a = +m[3]; if(a < 100) a += 2000; const h = +(m[4] || 0), mi = +(m[5] || 0), d = new Date(a, m[2]-1, m[1], h, mi);
+    if(d.getDate() !== +m[1] || d.getMonth() !== m[2] - 1 || h > 23 || mi > 59){ DATAS_INVALIDAS++; return null; } // o JavaScript "rolaria" 31/02 para março
+    return d; }
   const d = new Date(s); return isNaN(d) ? null : d;
 }
 function lerCSV(t){ // leitor de CSV simples: separador ; ou , e campos entre aspas
@@ -305,8 +381,9 @@ function montarRegistros(rows){ // converte linhas da planilha em objetos padron
   // Linhas do CD que NÃO estão divergentes hoje: servem só para atualizar senhas que já estão no histórico (ex.: virou FINALIZADO com FIM DIV)
   const outras = temStatus ? rows.slice(c.linha + 1).filter(r => String(r[idx.senha] ?? '').trim() && !stDiv.includes(norm(r[idx.status]))
     && codigoDoCD(r[idx.cd])) : [];
-  const lista = validas.map(r => converter(r));
-  lista.outras = outras.map(r => converter(r));
+  DATAS_INVALIDAS = 0;
+  const lista = unirRepetidas(validas.map(r => converter(r)));
+  lista.outras = outras.map(r => converter(r)); lista.datasInvalidas = DATAS_INVALIDAS;
   lista.semDivergentes = !validas.length && ('Nenhuma senha ' + (temStatus ? 'com STATUS "Divergente"' : 'divergente') + ' dos CDs ' + nomesCDs()
     + ' nesta planilha. CDs com divergência: ' + ([...cdsVistos].filter(Boolean).join(', ') || 'nenhum') + '.');
   return lista;
@@ -327,8 +404,17 @@ function montarRegistros(rows){ // converte linhas da planilha em objetos padron
     return aplicar({ id: senha + '|' + nfNum, senha, nf: nfTexto, cd: String(g('cd')).trim() || '(sem CD)', status: String(g('status')).trim(),
       fornecedor: String(g('fornecedor')).trim() || '(sem fornecedor)', cnpj: String(g('cnpj')).replace(/\D/g, ''), categoriaArquivo: String(g('categoria')).trim(),
       tipoArquivo: tipo, tipoPorColuna: !div && tipo !== 'nd', // tipoArquivo: o que a planilha disse ('nd' = nada)
-      agenda: ag, inicio, resolucaoArquivo: re, descricao: div });
+      agenda: ag, inicio, resolucaoArquivo: re, descricao: div, chegada: paraData(g('chegada')) });
   }
+}
+function unirRepetidas(lista){ // mesma senha e NF em mais de uma linha: vira um registro só (o campo vazio é completado pela outra linha)
+  const por = new Map(); let unidas = 0;
+  for(const r of lista){ const h = por.get(r.id);
+    if(!h){ por.set(r.id, r); continue; }
+    unidas++;
+    for(const k of ['agenda', 'inicio', 'resolucaoArquivo', 'chegada', 'descricao', 'categoriaArquivo', 'cnpj', 'status']) if((h[k] == null || h[k] === '') && r[k] != null && r[k] !== '') h[k] = r[k];
+    if(h.tipoArquivo === 'nd' && r.tipoArquivo !== 'nd'){ h.tipoArquivo = r.tipoArquivo; h.tipoPorColuna = r.tipoPorColuna; } }
+  const res = [...por.values()].map(aplicar); res.unidas = unidas; return res;
 }
 function decodificar(buf){ // texto: tenta UTF-8 e cai para Windows-1252 (Excel antigo)
   try{ return new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch(e){ return new TextDecoder('windows-1252').decode(buf); }
@@ -349,9 +435,12 @@ async function lerPlanilha(f, achar){ // linhas de um CSV, página HTML ou Excel
   const buf = await f.arrayBuffer(), inicio = new TextDecoder('windows-1252').decode(buf.slice(0, 2048)).replace(/^﻿|^ï»¿/, '').trim();
   if(/\.csv$/i.test(f.name)) return lerCSV(decodificar(buf));
   if(/^</.test(inicio) && /<(html|table)\b/i.test(inicio) || /\.html?$/i.test(f.name)) return lerTabelaHtml(decodificar(buf));
-  const wb = XLSX.read(buf, {type:'array', cellDates:true});
-  const abas = wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:''}));
-  return abas.find(r => achar(r)) || abas[0];
+  const wb = XLSX.read(buf, {type:'array', cellDates:true}), ler = (ws, rg) => XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:'', range: rg});
+  for(const n of wb.SheetNames){ // testa o cabeçalho só nas primeiras linhas de cada aba; converte inteira apenas a aba certa
+    const ws = wb.Sheets[n]; if(!ws['!ref']) continue;
+    const rg = XLSX.utils.decode_range(ws['!ref']); rg.e.r = Math.min(rg.e.r, rg.s.r + CONFIG.LINHAS_PARA_ACHAR_CABECALHO);
+    if(achar(ler(ws, rg))) return ler(ws); }
+  return ler(wb.Sheets[wb.SheetNames[0]]);
 }
 async function carregarArquivo(f){
   try{ await definirDados(montarRegistros(await lerPlanilha(f, acharCabecalho)), 'Arquivo: ' + f.name, true); }
@@ -359,7 +448,9 @@ async function carregarArquivo(f){
 }
 
 /* ===== 2) FILTROS DO TOPO (período, turno e categoria) ===== */
-const FILTRO = { periodo: 'tudo', de: null, ate: null, turno: '', cat: '', sit: '', forn: '', cd: '' };
+const FILTRO = { periodo: 'tudo', de: null, ate: null, turno: '', cat: '', sit: '', forn: '', cd: '', dias: new Set() };
+const diasMarcados = () => [...document.querySelectorAll('#fDias [aria-pressed="true"]')].map(b => +b.dataset.dia);
+function marcarDias(l){ document.querySelectorAll('#fDias button').forEach(b => b.setAttribute('aria-pressed', String(l.includes(+b.dataset.dia)))); }
 const CHAVE_CD = 'painel-senhas-cd'; // CD escolhido neste computador
 const diaSoma = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 function lerFiltros(){ // lê os campos do topo e calcula o intervalo de datas (de: inclusive, ate: exclusive)
@@ -369,20 +460,21 @@ function lerFiltros(){ // lê os campos do topo e calcula o intervalo de datas (
     mes: [new Date(hoje.getFullYear(), hoje.getMonth(), 1), amanha], mesant: [new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1), new Date(hoje.getFullYear(), hoje.getMonth(), 1)],
     custom: [deCampo($('fDe').value), $('fAte').value ? diaSoma(deCampo($('fAte').value), 1) : null] };
   [FILTRO.de, FILTRO.ate] = faixas[p] || faixas.tudo;
-  Object.assign(FILTRO, { periodo: p, turno: $('fTurno').value, cat: $('fCat').value, sit: $('fSit').value, forn: norm($('fForn').value), cd: $('fCD').value });
+  Object.assign(FILTRO, { periodo: p, turno: $('fTurno').value, cat: $('fCat').value, sit: $('fSit').value, forn: norm($('fForn').value), cd: $('fCD').value, dias: new Set(diasMarcados()) });
   try{ localStorage.setItem(CHAVE_CD, FILTRO.cd); } catch(e){}
   $('fDatas').classList.toggle('hidden', p !== 'custom');
 }
-const filtroAtivo = () => !!(FILTRO.de || FILTRO.ate || FILTRO.turno !== '' || FILTRO.cat || FILTRO.sit || FILTRO.forn);
+const filtroAtivo = () => !!(FILTRO.de || FILTRO.ate || FILTRO.turno !== '' || FILTRO.cat || FILTRO.sit || FILTRO.forn || FILTRO.dias.size);
 const SITUACOES = { // filtro "Situação": o que entra em cada opção
-  abertas: d => !d.resolucao, fora: d => ['vencido', 'avaliar', 'recusar'].includes(prazo(d).nivel), pedir: d => prazo(d).nivel === 'vencido',
-  recusar: d => ['avaliar', 'recusar'].includes(prazo(d).nivel), sem: d => !d.status, chamado: d => d.status === 'chamado', prioridade: d => d.status === 'prioridade',
+  abertas: d => !d.resolucao, fora: d => FORA_DO_PRAZO.has(prazoC(d).nivel), pedir: d => prazoC(d).nivel === 'vencido',
+  recusar: d => ['avaliar', 'recusar'].includes(prazoC(d).nivel), conferir: d => d.confianca?.nivel === 'baixa', sem: d => !d.status, chamado: d => d.status === 'chamado', prioridade: d => d.status === 'prioridade',
   resolvida: d => d.status === 'resolvida', recusa: recusada, recusa_total: d => d.status === 'recusa_total', recusa_parcial: d => d.status === 'recusa_parcial' };
 function noTurno(data, t){ const h = data.getHours(); return t.ini < t.fim ? h >= t.ini && h < t.fim : h >= t.ini || h < t.fim; }
 function passaFiltro(d){ // a senha entra nos filtros do topo? (datas e turno pela DATA/HORA AGENDA)
   const f = FILTRO, ag = d.agenda;
   if((f.de || f.ate) && (!ag || (f.de && ag < f.de) || (f.ate && ag >= f.ate))) return false;
   if(f.turno !== '' && (!ag || !noTurno(ag, CONFIG.TURNOS[+f.turno]))) return false;
+  if(f.dias.size && (!ag || !f.dias.has(ag.getDay()))) return false;
   if(f.sit && SITUACOES[f.sit] && !SITUACOES[f.sit](d)) return false;
   if(f.forn && !norm(d.fornecedor).includes(f.forn)) return false;
   if(f.cd && d.cdCod !== f.cd) return false;
@@ -408,40 +500,49 @@ function desenharFiltros(){ // monta as listas de turno e categoria (mantém o q
   t.value = vt; c.value = [...c.options].some(o => o.value === vc) ? vc : '';
   $('listaFiltroForn').innerHTML = [...new Set(todas().map(d => d.fornecedor))].sort().map(f => `<option value="${esc(f)}">`).join('');
   lerFiltros();
-  $('fLimpar').classList.toggle('hidden', !filtroAtivo());
+  desenharFiltrosAtivos();
   $('fVisao').innerHTML = !BANCO.ok ? '' : '<span class="visao" role="group" aria-label="O que mostrar">'
     + [['base', 'Base carregada'], ['hist', 'Histórico completo']].map(([v, txt]) => `<button type="button" data-visao="${v}" class="${VISAO === v ? 'on' : ''}">${txt}</button>`).join('') + '</span>';
 }
 
-/* ===== 3) CÁLCULOS ===== */
-function contar(lista, chave){ const m = new Map(); for(const x of lista) m.set(chave(x), (m.get(chave(x)) || 0) + 1); return m; }
-function topFornecedores(tipo){ // fornecedores com mais senhas divergentes
-  const dv = visiveis(), base = tipo === 'todos' ? dv : dv.filter(d => d.tipo === tipo), por = new Map();
-  for(const d of base){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
-  return [...por].map(([nome, l]) => ({ nome, total: l.length, com: l.filter(x => x.tipo === 'com').length,
-      tri: l.filter(x => x.tipo === 'tri').length, nd: l.filter(x => x.tipo === 'nd').length, rec: l.filter(recusada).length,
-      cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }))
-    .sort((a,b) => b.total - a.total).slice(0, CONFIG.TOP_N);
+const textoOpcao = id => { const s = $(id); return s.options[s.selectedIndex]?.text || ''; };
+function desenharFiltrosAtivos(){ // etiquetas com cada filtro aplicado (× tira) e destaque nos campos em uso
+  const f = FILTRO, e = [];
+  if(f.cd) e.push(['fCD', 'CD ' + nomeDoCD(f.cd)]);
+  if(f.periodo !== 'tudo') e.push(['fPeriodo', f.periodo === 'custom' ? 'Período: ' + ($('fDe').value ? dataBR(f.de) : '…') + ' a ' + ($('fAte').value ? dataBR(diaSoma(f.ate, -1)) : '…') : 'Período: ' + textoOpcao('fPeriodo')]);
+  if(f.dias.size) e.push(['fDias', 'Dias: ' + [1, 2, 3, 4, 5, 6, 0].filter(w => f.dias.has(w)).map(w => DIAS_CURTOS[w]).join(', ')]);
+  if(f.turno !== '') e.push(['fTurno', textoOpcao('fTurno')]);
+  if(f.cat) e.push(['fCat', 'Categoria: ' + textoOpcao('fCat')]);
+  if(f.sit) e.push(['fSit', 'Situação: ' + textoOpcao('fSit')]);
+  if(f.forn) e.push(['fForn', 'Fornecedor: ' + $('fForn').value]);
+  const ativos = new Set(e.map(x => x[0]));
+  for(const id of ['fCD', 'fPeriodo', 'fDias', 'fTurno', 'fCat', 'fSit', 'fForn']) $(id).closest('.campo').classList.toggle('ativo', ativos.has(id));
+  $('fDatas').classList.toggle('ativo', ativos.has('fPeriodo'));
+  const semCD = e.filter(x => x[0] !== 'fCD').length;
+  $('filtrosAtivos').innerHTML = !e.length ? '<span class="fa-rot">Sem filtros: mostrando tudo</span>'
+    : '<span class="fa-rot">Filtros ativos:</span>' + e.map(([id, t]) => `<button type="button" class="chip-filtro" data-limpar="${id}" title="Tirar este filtro">${esc(t)} <span aria-hidden="true">×</span></button>`).join('')
+      + (semCD ? '<button type="button" class="link" data-limpar="todos" title="Tira todos os filtros, menos o CD">Limpar filtros</button>' : '');
 }
-function topCategoriasPorTempo(tipo){ // categorias com maior tempo de resolução (só senhas resolvidas)
-  const por = new Map();
-  for(const d of visiveis()) if(d.tipo === tipo && d.status === 'resolvida' && horas(d) != null){ if(!por.has(d.categoria)) por.set(d.categoria, []); por.get(d.categoria).push(horas(d)); }
-  return [...por].map(([nome, v]) => { v.sort((a,b) => a - b);
-      const media = v.reduce((a,b) => a + b, 0) / v.length, mediana = v.length % 2 ? v[(v.length-1)/2] : (v[v.length/2-1] + v[v.length/2]) / 2;
-      return { nome, n: v.length, valor: CONFIG.METRICA_TEMPO === 'mediana' ? mediana : media }; })
-    .sort((a,b) => b.valor - a.valor).slice(0, CONFIG.TOP_N);
+function limparFiltro(id){ // tira um filtro (ou todos, menos o CD)
+  const ids = id === 'todos' ? ['fPeriodo', 'fDias', 'fTurno', 'fCat', 'fSit', 'fForn'] : [id];
+  for(const x of ids){ if(x === 'fDias') marcarDias([]); else if(x === 'fPeriodo'){ $('fPeriodo').value = 'tudo'; $('fDe').value = $('fAte').value = ''; } else $(x).value = ''; }
+  LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar();
 }
 
-function tendencia(dv){ // divergências por dia (ou por semana, em períodos longos), separadas por tipo
-  const datas = dv.map(d => d.agenda).filter(Boolean); if(!datas.length) return null;
-  const ini = diaSoma(new Date(Math.min(...datas)), 0), fim = diaSoma(new Date(Math.max(...datas)), 0), dias = Math.round((fim - ini) / 864e5) + 1;
-  const semana = dias > 45, passo = semana ? 7 : 1, base = semana ? diaSoma(ini, -((ini.getDay() + 6) % 7)) : ini; // semanas começam na segunda
-  const n = Math.floor(Math.round((fim - base) / 864e5) / passo) + 1, col = Array.from({ length: n }, (_, i) => ({ dia: diaSoma(base, i * passo), com: 0, tri: 0, nd: 0, rec: 0 }));
-  for(const d of dv) if(d.agenda){ const i = Math.floor(Math.round((diaSoma(d.agenda, 0) - base) / 864e5) / passo); col[i][d.tipo]++; if(recusada(d)) col[i].rec++; }
-  // comparação: últimos 7 dias com os 7 anteriores (pela data mais recente dos dados)
-  const ult = dv.filter(d => d.agenda && d.agenda >= diaSoma(fim, -6)).length, ant = dv.filter(d => d.agenda && d.agenda >= diaSoma(fim, -13) && d.agenda < diaSoma(fim, -6)).length;
-  return { col, semana, ult, ant, fim };
+/* ===== 3) CÁLCULOS ===== */
+function contar(lista, chave){ const m = new Map(); for(const x of lista) m.set(chave(x), (m.get(chave(x)) || 0) + 1); return m; }
+function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de resolução: soma dos tempos ÷ quantidade de chamados resolvidos com início registrado
+  const por = new Map(); let semInicio = 0;
+  for(const d of visiveis()){ if(d.tipo !== tipo || d.status !== 'resolvida') continue;
+    const t = tempoDe(d); if(t == null){ semInicio++; continue; }
+    if(!por.has(d.categoria)) por.set(d.categoria, []); por.get(d.categoria).push(t); }
+  const lista = [...por].map(([nome, v]) => { v.sort((a,b) => a - b);
+      const media = v.reduce((a,b) => a + b, 0) / v.length, mediana = v.length % 2 ? v[(v.length-1)/2] : (v[v.length/2-1] + v[v.length/2]) / 2;
+      return { nome, n: v.length, soma: v.reduce((a,b) => a + b, 0), valor: CONFIG.METRICA_TEMPO === 'mediana' ? mediana : media }; })
+    .sort((a,b) => b.valor - a.valor).slice(0, CONFIG.TOP_N);
+  lista.semInicio = semInicio; return lista;
 }
+
 function motivos(dv){ // motivos mais frequentes e fornecedores reincidentes (mesmo motivo várias vezes)
   const porMotivo = [...contar(dv, d => d.motivo)].sort((a, b) => b[1] - a[1]), par = new Map();
   for(const d of dv){ if(d.motivo === 'Sem descrição') continue; const k = d.fornecedor + '\u0000' + d.motivo, x = par.get(k) || { forn: d.fornecedor, motivo: d.motivo, n: 0, ultima: null, rec: 0 };
@@ -517,7 +618,7 @@ function indexarProdutos(nome, resumo){ // resumo: [fornecedor, categoria, cnpj,
   for(const [fo, cat, cnpj, n = 1] of resumo){ if(!cat) continue; total += n;
     if(fo) somar(porForn, nucleo(fo), fo, cat, n);
     if(cnpj) somar(porCnpj, cnpj, fo || cnpj, cat, n); }
-  PRODUTOS = { nome, total, resumo, porForn, porCnpj }; CACHE_FORN.clear();
+  PRODUTOS = { nome, total, resumo, porForn, porCnpj }; CACHE_FORN.clear(); CAT_SUJO = true;
 }
 async function carregarProdutos(f){
   try{
@@ -552,29 +653,54 @@ function acharNoCadastro(f){ // fornecedor da base -> fornecedor do arquivo de p
     if(s > nota){ nota = s; melhor = v; } }
   return nota >= .5 ? melhor : null;
 }
-function categoriaDoCadastro(f, cnpj){ // categoria mais comum dos produtos do fornecedor no arquivo: { cat, nome } ou null
+function distribuicao(m){ // Map categoria -> quantidade: a mais comum, a parte dela no total e o total
+  let total = 0, cat = '', top = 0; for(const [c, n] of m){ total += n; if(n > top){ top = n; cat = c; } }
+  return total ? { cat, top, total, share: top / total } : null;
+}
+function categoriaDoCadastro(f, cnpj){ // categoria mais comum dos produtos do fornecedor no arquivo: { cat, nome, share, top, total } ou null
   if(!PRODUTOS.porForn.size && !PRODUTOS.porCnpj.size) return null;
   const chave = (cnpj || '') + '|' + norm(f);
-  if(!CACHE_FORN.has(chave)){ const e = (cnpj && PRODUTOS.porCnpj.get(cnpj)) || acharNoCadastro(f);
-    CACHE_FORN.set(chave, e ? { cat: maisFrequente(e.cats), nome: e.nome } : null); }
+  if(!CACHE_FORN.has(chave)){ const e = (cnpj && PRODUTOS.porCnpj.get(cnpj)) || acharNoCadastro(f), dist = e && distribuicao(e.cats);
+    CACHE_FORN.set(chave, dist ? { ...dist, nome: e.nome } : null); }
   return CACHE_FORN.get(chave);
 }
-function categoriaAutomatica(d){ // 1) fornecedor no arquivo de produtos; 2) regra do fornecedor
-  const c = categoriaDoCadastro(d.fornecedor, d.cnpj); if(c?.cat) return { cat: c.cat, nome: c.nome, origem: 'cadastro' };
-  const r = regraDoFornecedor(d.fornecedor); return r ? { cat: canonCategoria(r.cat), origem: 'regra' } : null;
+// Histórico do time: categorias escolhidas à mão para cada fornecedor (refeito a cada recálculo das categorias)
+let HIST_CATS = new Map();
+function montarHistoricoCategorias(){
+  HIST_CATS = new Map();
+  for(const d of new Set([...DADOS, ...HIST.values()])){ const c = canonCategoria(d.categoriaManual); if(!c) continue;
+    const k = nucleo(d.fornecedor); if(!HIST_CATS.has(k)) HIST_CATS.set(k, new Map()); const m = HIST_CATS.get(k); m.set(c, (m.get(c) || 0) + 1); }
 }
-function recalcularCategorias(){ for(const d of DADOS) aplicar(d); for(const d of HIST.values()) aplicar(d); }
+const historicoCategoria = f => { const m = HIST_CATS.get(nucleo(f)); return m ? distribuicao(m) : null; };
+const nivelConfianca = c => c >= CONFIG.CONFIANCA.alta ? 'alta' : c >= CONFIG.CONFIANCA.media ? 'media' : 'baixa';
+const pct = x => Math.round(x * 100) + '%';
+// Categoria sugerida, com a confiança (0 a 1) e a explicação. Ordem das evidências:
+// 1) escolhas do time para o fornecedor (3 ou mais e 80% iguais); 2) produtos do fornecedor no arquivo de PLUs (confirmado ou não pelo histórico);
+// 3) regra do fornecedor; 4) histórico do time com poucas escolhas.
+function categoriaAutomatica(d){
+  const h = historicoCategoria(d.fornecedor), c = categoriaDoCadastro(d.fornecedor, d.cnpj), hDet = h && `${h.top} de ${h.total} escolhas do time para este fornecedor`;
+  if(h && h.total >= 3 && h.share >= CONFIG.CONFIANCA.alta) return { cat: h.cat, origem: 'historico', conf: h.share, det: hDet };
+  if(c?.cat){ let conf = c.share, det = `${c.top} de ${c.total} produtos de ${c.nome} no arquivo de PLUs são desta categoria`;
+    if(h && h.cat === c.cat){ conf = Math.min(.95, Math.max(conf, conf + .15 * h.share)); det += ' · confirmado pelo histórico do time'; }
+    else if(h) det += ` · o time já escolheu ${h.cat} ${h.top} vez(es)`;
+    return { cat: c.cat, nome: c.nome, origem: 'cadastro', conf, det }; }
+  const r = regraDoFornecedor(d.fornecedor);
+  if(r) return { cat: canonCategoria(r.cat), origem: 'regra', conf: r.origem === 'aprendida' ? .7 : .9, det: r.origem === 'aprendida' ? 'Regra aprendida de uma escolha' : 'Regra do fornecedor' };
+  if(h) return { cat: h.cat, origem: 'historico', conf: h.share * Math.min(1, h.total / 3), det: hDet };
+  return null;
+}
+function recalcularCategorias(){ montarHistoricoCategorias(); for(const d of DADOS) aplicar(d); for(const d of HIST.values()) aplicar(d); CAT_SUJO = false; }
 function salvarRegra(forn, cat, origem){ // cria ou troca a regra deste fornecedor (cat vazio = remove)
   const k = norm(forn); if(!k) return; let r = REGRAS.find(x => norm(x.forn) === k);
   if(!r){ if(!cat) return; r = { forn: String(forn).trim() }; REGRAS.push(r); }
   Object.assign(r, { cat: cat || r.cat, origem: cat ? origem : r.origem, removida: !cat, alterado: new Date().toISOString() });
-  gravarSalvo(REGRAS, CONFIG.CHAVE_REGRAS); REGRAS_PENDENTES.add(k); if(BANCO.ok) salvarBanco();
+  gravarSalvo(REGRAS, CONFIG.CHAVE_REGRAS); REGRAS_PENDENTES.add(k); CAT_SUJO = true; if(BANCO.ok) salvarBanco();
 }
 function juntarRegras(lista){ // regras vindas do banco: em cada fornecedor vale a alteração mais recente
   let mudou = 0;
   for(const r of Array.isArray(lista) ? lista : []){ const h = REGRAS.find(x => norm(x.forn) === norm(r.forn));
     if(!h){ REGRAS.push({ ...r }); mudou++; } else if((r.alterado || '') > (h.alterado || '')){ Object.assign(h, r); mudou++; } }
-  if(mudou) gravarSalvo(REGRAS, CONFIG.CHAVE_REGRAS);
+  if(mudou){ gravarSalvo(REGRAS, CONFIG.CHAVE_REGRAS); CAT_SUJO = true; }
   return mudou;
 }
 function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e quantas NFs receberam categoria sugerida
@@ -609,12 +735,12 @@ function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e q
    e, a cada poucos segundos, busca o que os colegas mudaram. Cada base carregada é juntada ao histórico,
    sem repetir a mesma senha e NF. As tabelas são criadas pelo arquivo supabase/schema.sql. */
 const BANCO = { ok: false, erro: '', sessao: null, timer: null, sincronizado: null, conectando: false, enviando: false, deNovo: false,
-  ult: { registros: '', regras: '', produtos: '' } }; // ult: hora (do servidor) da alteração mais recente já recebida de cada tabela
+  ult: { registros: '', regras: '', produtos: '', configuracoes: '' } }; // ult: hora (do servidor) da alteração mais recente já recebida de cada tabela
 const CHAVE_SESSAO = 'painel-senhas-sessao';
 const PENDENTES = new Set(), REGRAS_PENDENTES = new Set(); // senhas e regras alteradas aqui que ainda não foram gravadas no banco
-const CAMPOS_ARQUIVO = ['senha','nf','cd','status','fornecedor','cnpj','categoriaArquivo','tipoArquivo','tipoPorColuna','agenda','inicio','resolucaoArquivo','descricao'];
+const CAMPOS_ARQUIVO = ['senha','nf','cd','status','fornecedor','cnpj','categoriaArquivo','tipoArquivo','tipoPorColuna','agenda','inicio','resolucaoArquivo','descricao','chegada'];
 const CAMPOS_MANUAIS = ['tipoManual','categoriaManual','resolucaoManual','chamadoManual','statusManual','chamadoEm','prioridadeEm'];
-const CAMPOS_DATA = ['agenda','inicio','resolucaoArquivo','resolucaoManual','chamadoEm','prioridadeEm','primeiraVez','ultimaVez'];
+const CAMPOS_DATA = ['agenda','inicio','resolucaoArquivo','resolucaoManual','chamadoEm','prioridadeEm','primeiraVez','ultimaVez','chegada'];
 // Guarda dados maiores no navegador (ex.: o arquivo de produtos)
 function idb(modo, fn){ return new Promise((ok, erro) => { const r = indexedDB.open('painel-senhas', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onerror = () => erro(r.error);
@@ -711,7 +837,7 @@ async function sairBanco(){
   try{ if(BANCO.sessao) await sb('/auth/v1/logout', { metodo: 'POST' }); } catch(e){}
   guardarSessao(null); clearInterval(BANCO.timer); BANCO.ok = false; BANCO.erro = ''; HIST.clear(); PENDENTES.clear(); REGRAS_PENDENTES.clear();
   clearTimeout(esperaCache); await idbGravar('cacheHist', null); // ao sair, a cópia do histórico é apagada deste computador
-  BANCO.ult = { registros: '', regras: '', produtos: '' }; VISAO = 'base'; redesenhar();
+  BANCO.ult = { registros: '', regras: '', produtos: '', configuracoes: '' }; VISAO = 'base'; redesenhar();
 }
 async function abrirBancoSupabase(){ // depois do login (ou com o login guardado): baixa tudo e passa a usar o banco
   BANCO.conectando = true; desenharBanco('', true);
@@ -720,12 +846,13 @@ async function abrirBancoSupabase(){ // depois do login (ou com o login guardado
     const filtro = temCache ? '&alterado=gt.' + encodeURIComponent(new Date(Date.parse(cache.ult) - 30000).toISOString()) : ''; // com cópia: só o que mudou
     const [linhas, regras, prod] = await Promise.all([baixarTudo('registros', 'id,dados,alterado,alterado_por', 'id', filtro),
       baixarTudo('regras', 'forn_chave,dados,alterado', 'forn_chave'), sb('/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1')]);
-    HIST.clear(); BANCO.ult = { registros: temCache ? cache.ult : '', regras: '', produtos: '' };
+    HIST.clear(); BANCO.ult = { registros: temCache ? cache.ult : '', regras: '', produtos: '', configuracoes: '' };
     if(temCache) juntarDoArquivo(cache.regs.map(o => { const d = deJson(o); d.alteradoPor = o._por || ''; d.alteradoEm = o._em ? new Date(o._em) : null; return d; }));
     juntarDoArquivo(linhas.map(deLinha)); anotar('registros', linhas);
     if(juntarRegras(regras.map(r => r.dados))) CACHE_FORN.clear(); anotar('regras', regras);
     if(prod[0]){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); }
     else if(PRODUTOS.total) await enviarProdutos(); // arquivo de produtos que só estava neste navegador vai para o banco
+    if(!(await buscarConfiguracoes(true)) && RESPONSAVEIS.lista.length && !BANCO.semConfig) await enviarConfiguracao('responsaveis', RESPONSAVEIS); // responsáveis que só estavam aqui
     BANCO.ok = true; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
     if(BASE_REAL) juntarBase(DADOS, DADOS.outras); // a base que já estava aberta entra no histórico
     for(const r of REGRAS) if(!regras.some(x => x.forn_chave === norm(r.forn))) REGRAS_PENDENTES.add(norm(r.forn)); // regras criadas antes do banco
@@ -752,6 +879,18 @@ async function enviarPendentes(){ // grava no banco, em lotes, as senhas e as re
   } catch(e){ falhaBanco(e, true); }
   finally{ BANCO.enviando = false; }
 }
+async function enviarConfiguracao(chave, valor){ // grava uma configuração do time (ex.: responsáveis)
+  try{ await sb('/rest/v1/configuracoes?on_conflict=chave', { metodo: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', corpo: [{ chave, valor }] }); BANCO.semConfig = false; }
+  catch(e){ if(e.codigo === 'PGRST205' || e.codigo === '42P01' || e.status === 404){ BANCO.semConfig = true; $('erroResp').textContent = 'O arquivo foi lido e vale neste computador, mas o banco ainda não tem a tabela de configurações: rode de novo o arquivo supabase/schema.sql no SQL Editor do Supabase para o time todo receber.'; } else throw e; }
+}
+async function buscarConfiguracoes(tudo){ // traz as configurações do time; sem a tabela, só avisa (não derruba o banco)
+  if(BANCO.semConfig && !tudo) return 0;
+  try{ const l = await sb(`/rest/v1/configuracoes?select=chave,valor,alterado${tudo ? '' : desde('configuracoes')}`); let mudou = 0;
+    for(const c of l){ if(!tudo && c.alterado <= BANCO.ult.configuracoes) continue;
+      if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; } }
+    anotar('configuracoes', l); BANCO.semConfig = false; return mudou; }
+  catch(e){ if(e.codigo === 'PGRST205' || e.codigo === '42P01' || e.status === 404){ BANCO.semConfig = true; return 0; } throw e; }
+}
 async function enviarProdutos(){ // grava o resumo do arquivo de produtos para o time todo
   if(!PRODUTOS.total) return;
   await sb('/rest/v1/produtos?on_conflict=id', { metodo: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
@@ -770,12 +909,13 @@ async function buscarNovidades(){ // traz o que os colegas gravaram desde a últ
       sb(`/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1${desde('produtos')}`)]);
     let mudou = juntarDoArquivo(linhas.map(deLinha)) + juntarRegras(regras.map(r => r.dados)); anotar('registros', linhas); anotar('regras', regras);
     if(prod[0] && prod[0].alterado > BANCO.ult.produtos){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); mudou++; }
-    if(mudou){ CACHE_FORN.clear(); redesenharSemAtrapalhar(); salvarCache(); }
+    mudou += await buscarConfiguracoes(false);
+    if(mudou){ CACHE_FORN.clear(); CAT_SUJO = true; redesenharSemAtrapalhar(); salvarCache(); }
     BANCO.sincronizado = new Date(); if(BANCO.erro){ BANCO.erro = ''; } desenharBanco();
   } catch(e){ falhaBanco(e, true); }
 }
 function redesenharSemAtrapalhar(){ // redesenha, mas não mexe na tabela enquanto alguém digita ou escolhe algo nela
-  recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias();
+  CAT_SUJO = true; recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias(); desenharResponsaveis();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }
 function explicarErroBanco(e){ // traduz os erros para o que a pessoa pode fazer
@@ -849,61 +989,171 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
 }
 
 /* ===== 4) DESENHO DA TELA ===== */
-function redesenhar(){ recalcularCategorias(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); }
+function redesenhar(){ if(CAT_SUJO) recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); desenharResponsaveis(); }
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
     <div class="tr"><div class="fl ${cls}" style="width:${max ? valor / max * 100 : 0}%"></div></div>${extra || ''}</div>`;
 }
 function desenharPainel(){
-  const dv = visiveis(), abertas = dv.filter(d => !d.resolucao).length, res = dv.filter(d => d.status === 'resolvida' && horas(d) != null);
-  const fora = dv.filter(d => ['vencido', 'avaliar', 'recusar'].includes(prazo(d).nivel)).length, rec = dv.filter(recusada).length;
+  const dv = visiveis(), abertas = dv.filter(d => !d.resolucao).length, m = mediaTempo(dv);
+  const fora = dv.filter(d => FORA_DO_PRAZO.has(prazoC(d).nivel)).length, rec = dv.filter(recusada).length, conferir = dv.filter(SITUACOES.conferir).length;
+  const temCat = dv.some(d => d.categoria !== SEM_CATEGORIA);
   $('estadoVazio').classList.toggle('hidden', todas().length > 0);
-  $('avisoCat').textContent = temCategoria() ? '' : 'Nenhuma NF tem categoria ainda. Escolha a categoria de cada NF na Base detalhada. Os rankings por fornecedor já funcionam.';
-  const med = res.length ? res.reduce((a,d) => a + horas(d), 0) / res.length : 0;
-  $('kpis').innerHTML = [[dv.length, 'NFs divergentes', 'pri'], [dv.filter(d => d.tipo === 'com').length, 'comerciais', 'com'],
-    [dv.filter(d => d.tipo === 'tri').length, 'tributárias', 'tri'], [abertas, 'em aberto', 'mu'],
-    [fora, 'fora do prazo', 'abx', fora ? 'alerta' : '', 'fora'], [rec, 'recusadas', 'abx', '', 'recusa'],
-    [res.length ? hh(med) : '–', 'tempo médio de resolução', 'ok'], [dv.filter(d => d.tipo === 'nd').length, 'tipo não informado', 'mu']]
-    .filter(([v], i) => i < 7 || v > 0) // "tipo não informado" só aparece quando existe
-    .map(([v, t, cor, cls, sit]) => `<${sit ? `button type="button" data-sit="${sit}"` : 'div'} class="kpi ${cls || ''}" style="--cor:var(--${cor})"><b>${v}</b><span>${t}</span></${sit ? 'button' : 'div'}>`).join('');
+  $('avisoCat').innerHTML = !dv.length ? '' : !temCat ? 'Nenhuma NF tem categoria ainda. Carregue o arquivo de PLUs na aba Categorias ou escolha a categoria na Base detalhada.'
+    : conferir ? `<b>${conferir}</b> ${conferir === 1 ? 'NF está' : 'NFs estão'} com a categoria sugerida em <b>confiança baixa</b>: os números por categoria podem ter erro. <button type="button" class="link" data-sit="conferir">Conferir agora</button>` : '';
+  // Indicadores: os que filtram ficam marcados enquanto o filtro deles estiver valendo (clicar de novo tira o filtro)
+  const kpis = [
+    { v: dv.length, t: 'NFs divergentes', cor: 'pri' },
+    { v: dv.filter(d => d.tipo === 'com').length, t: 'comerciais', cor: 'com' },
+    { v: dv.filter(d => d.tipo === 'tri').length, t: 'tributárias', cor: 'tri' },
+    { v: abertas, t: 'em aberto', cor: 'mu', sit: 'abertas' },
+    { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
+    { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
+    { v: m.media != null ? hh(m.media) : '–', t: 'tempo médio de resolução', cor: 'ok',
+      sub: `${NOME_METRICA[METRICA]} · média de ${m.n} ${m.n === 1 ? 'chamado' : 'chamados'}` + (m.semInicio ? ` · ${m.semInicio} sem início, fora da média` : '') },
+    { v: conferir, t: 'categoria a conferir', cor: 'tri', sit: 'conferir', so: conferir > 0 },
+    { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];
+  $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { const sel = k.sit && FILTRO.sit === k.sit;
+    const ini = k.sit ? `<button type="button" data-sit="${k.sit}" aria-pressed="${sel}" title="${sel ? 'Filtro aplicado: clique para tirar' : 'Clique para ver estas NFs na Base detalhada'}"` : '<div';
+    return `${ini} class="kpi ${k.cls || ''}${sel ? ' sel' : ''}" style="--cor:var(--${k.cor})"><span>${k.t}</span><b>${k.v}</b>${k.sub ? `<small>${esc(k.sub)}</small>` : ''}${sel ? '<em class="kpi-filtro">✓ filtrando</em>' : ''}</${k.sit ? 'button' : 'div'}>`; }).join('');
 
-  const tipo = $('filtroTipo').value, f = topFornecedores(tipo), maxF = f[0]?.total || 0;
+  desenharTopFornecedores(dv, temCat);
+  desenharDispersao(dv); desenharFornecedorDetalhe(dv);
+  for(const [id, t] of [['pCom','com'],['pTri','tri']]){
+    const c = topCategoriasPorTempo(t), mx = c[0]?.valor || 0;
+    $(id).innerHTML = (c.length ? c.map(x => linha(x.nome, x.valor, mx, hh(x.valor), t,
+      `<div class="vazio" style="font-size:12px">média de ${x.n} ${x.n === 1 ? 'chamado resolvido' : 'chamados resolvidos'}</div>`)).join('')
+      : '<p class="vazio">Nenhum chamado resolvido deste tipo com horário de início neste filtro.</p>')
+      + (c.semInicio ? `<p class="vazio nota-mini">${c.semInicio} ${c.semInicio === 1 ? 'chamado resolvido sem horário de início ficou' : 'chamados resolvidos sem horário de início ficaram'} fora da média.</p>` : '');
+  }
+  $('rotMetricaCat').textContent = NOME_METRICA[METRICA];
+  desenharTendencia(dv); desenharDiasSemana(dv); desenharAbertura(dv); desenharReincidentes(dv);
+}
+function topFornecedores(tipo, ordem){ // fornecedores: quantidade de divergências e tempo médio de resolução
+  const base = tipo === 'todos' ? visiveis() : visiveis().filter(d => d.tipo === tipo), por = new Map();
+  for(const d of base){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
+  const l = [...por].map(([nome, l]) => ({ nome, total: l.length, com: l.filter(x => x.tipo === 'com').length,
+    tri: l.filter(x => x.tipo === 'tri').length, nd: l.filter(x => x.tipo === 'nd').length, rec: l.filter(recusada).length,
+    tempo: mediaTempo(l), cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }));
+  return (ordem === 'tempo' ? l.filter(x => x.tempo.media != null).sort((a, b) => b.tempo.media - a.tempo.media || b.total - a.total) : l.sort((a,b) => b.total - a.total)).slice(0, CONFIG.TOP_N);
+}
+function desenharTopFornecedores(dv, temCat){
+  const tipo = $('filtroTipo').value, ordem = $('fornOrdem').value, f = topFornecedores(tipo, ordem);
+  const maxF = Math.max(0, ...f.map(x => x.total)), maxT = Math.max(0, ...f.map(x => x.tempo.media || 0));
   $('pForn').innerHTML = f.length ? f.map(x => {
-    const chips = !temCategoria() ? '' : '<div class="chips">' + x.cats.map(([c,n]) => `<span class="chip">${esc(c)} (${n})</span>`).join('') + '</div>';
-    const barra = tipo === 'todos'
-      ? `<div class="tr" style="display:flex;width:${x.total / maxF * 100}%">` + [['com', x.com], ['tri', x.tri], ['nd', x.nd]]
+    const chips = !temCat ? '' : '<div class="chips">' + x.cats.map(([c,n]) => `<span class="chip">${esc(c)} (${n})</span>`).join('') + '</div>';
+    const barra = ordem === 'tempo' ? `<div class="tr"><div class="fl tempo" style="width:${x.tempo.media / maxT * 100}%"></div></div>`
+      : tipo === 'todos' ? `<div class="tr" style="display:flex;width:${x.total / maxF * 100}%">` + [['com', x.com], ['tri', x.tri], ['nd', x.nd]]
           .filter(([, n]) => n).map(([c, n]) => `<div class="fl ${c}" style="width:${n / x.total * 100}%;border-radius:0"></div>`).join('') + '</div>'
       : `<div class="tr"><div class="fl ${tipo}" style="width:${x.total / maxF * 100}%"></div></div>`;
     const partes = '<span class="por-tipo">' + (tipo !== 'todos' ? [] : [['com', x.com, 'com.'], ['tri', x.tri, 'trib.'], ['nd', x.nd, 'sem tipo']]).concat([['rec', x.rec, x.rec === 1 ? 'recusa' : 'recusas']])
       .filter(([, n]) => n).map(([c, n, t]) => `<i class="${c}">${n} ${t}</i>`).join('') + '</span>';
-    return `<div class="row"><div class="top"><span title="${esc(x.nome)}">${esc(x.nome)}</span><span class="dir">${partes}<b>${x.total}</b></span></div>${barra}${chips}</div>`;
-  }).join('') : '<p class="vazio">Sem dados para este filtro.</p>';
+    const tempo = x.tempo.media != null ? `<span class="t-medio" title="${esc(NOME_METRICA[METRICA])}: média de ${x.tempo.n} ${x.tempo.n === 1 ? 'chamado resolvido' : 'chamados resolvidos'}">⏱ ${hh(x.tempo.media)} <small>(${x.tempo.n})</small></span>` : '<span class="t-medio vazio">⏱ –</span>';
+    const principal = ordem === 'tempo' ? `${tempo}<b>${x.total}</b>` : `${tempo}<b>${x.total}</b>`;
+    return `<div class="row forn-row${norm(x.nome) === FILTRO.forn ? ' sel' : ''}"><div class="top"><button type="button" class="link nome-forn" data-forn="${esc(x.nome)}" title="Ver só este fornecedor">${esc(x.nome)}</button><span class="dir">${partes}${principal}</span></div>${barra}${chips}</div>`;
+  }).join('') : '<p class="vazio">' + (ordem === 'tempo' ? 'Nenhum fornecedor com chamado resolvido e horário de início neste filtro.' : 'Sem dados para este filtro.') + '</p>';
   const datas = dv.map(d => d.agenda).filter(Boolean).sort((a, b) => a - b);
   const escopo = (VISAO === 'hist' && BANCO.ok ? '<b>Histórico completo</b>' : '<b>Base carregada</b>') + (FILTRO.cd ? ' · CD ' + esc(nomeDoCD(FILTRO.cd)) : ' · todos os CDs') + (filtroAtivo() ? ' (com filtros)' : '') + `: ${dv.length} ${dv.length === 1 ? 'senha' : 'senhas'}`
     + (datas.length ? (dataBR(datas[0]) === dataBR(datas.at(-1)) ? ' de ' + dataBR(datas[0]) : ` de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))}`) : '') + '.';
-  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo}` + (tipo === 'todos' ? ' Azul: comerciais. Âmbar: tributárias.' + (dv.some(d => d.tipo === 'nd') ? ' Cinza: sem tipo.' : '') : '') + '</p>');
-
-  for(const [id, t] of [['pCom','com'],['pTri','tri']]){
-    const c = topCategoriasPorTempo(t), mx = c[0]?.valor || 0;
-    $(id).innerHTML = c.length ? c.map(x => linha(x.nome, x.valor, mx, hh(x.valor), t,
-      `<div class="vazio" style="font-size:12px">${x.n} ${x.n === 1 ? 'resolvida' : 'resolvidas'}</div>`)).join('')
-      : '<p class="vazio">' + 'Nenhuma divergência resolvida deste tipo ainda. Mude o Status para “Resolvida” na Base detalhada.' + '</p>';
-  }
-  desenharTendencia(dv); desenharReincidentes(dv);
+  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo} ⏱ = ${NOME_METRICA[METRICA]} médio (chamados resolvidos). Clique no nome para ver só o fornecedor.</p>`);
 }
-function desenharTendencia(dv){ // gráfico de colunas: divergências por dia ou semana, por tipo
-  const t = tendencia(dv);
+function mediana(v){ const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; }
+function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio de resolução (y)
+  const por = new Map(); for(const d of dv){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
+  const pts = [...por].map(([nome, l]) => ({ nome, total: l.length, t: mediaTempo(l) })).filter(p => p.t.media != null).sort((a, b) => b.total - a.total).slice(0, 40);
+  if(pts.length < 2){ $('pDisp').innerHTML = '<p class="vazio">É preciso de pelo menos 2 fornecedores com chamados resolvidos (com horário de início) neste filtro.</p>'; return; }
+  const W = 640, H = 280, L = 48, R = 14, T = 14, B = 36, mx = Math.max(...pts.map(p => p.total)), my = Math.max(...pts.map(p => p.t.media));
+  const X = v => L + v / (mx || 1) * (W - L - R), Y = v => H - B - v / (my || 1) * (H - T - B);
+  const medX = mediana(pts.map(p => p.total)), medY = mediana(pts.map(p => p.t.media));
+  const classe = p => p.total >= medX && p.t.media >= medY ? 'crit' : p.t.media >= medY ? 'lento' : p.total >= medX ? 'muitas' : 'ok';
+  const marcas = [0, .5, 1].map(f => `<text x="${L - 6}" y="${Y(my * f) + 4}" class="eixo" text-anchor="end">${hh(my * f)}</text><text x="${X(mx * f)}" y="${H - B + 16}" class="eixo" text-anchor="middle">${Math.round(mx * f)}</text>`).join('');
+  const nomes = pts.filter(p => classe(p) === 'crit').sort((a, b) => b.total * b.t.media - a.total * a.t.media).slice(0, 4);
+  $('pDisp').innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="dispersao" role="img" aria-label="Fornecedores: quantidade de divergências e tempo médio de resolução">`
+    + `<rect x="${X(medX)}" y="${T}" width="${W - R - X(medX)}" height="${Y(medY) - T}" class="quad-crit"/>`
+    + `<line x1="${X(medX)}" x2="${X(medX)}" y1="${T}" y2="${H - B}" class="mediana"/><line x1="${L}" x2="${W - R}" y1="${Y(medY)}" y2="${Y(medY)}" class="mediana"/>`
+    + `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="base"/><line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="base"/>${marcas}`
+    + `<text x="${W - R - 4}" y="${T + 14}" class="quad-rot" text-anchor="end">Muitas e demoradas</text>`
+    + `<text x="${(L + W - R) / 2}" y="${H - 4}" class="eixo-rot" text-anchor="middle">Quantidade de divergências</text>`
+    + `<text x="12" y="${(T + H - B) / 2}" class="eixo-rot" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">Tempo médio</text>`
+    + pts.map(p => `<circle cx="${X(p.total)}" cy="${Y(p.t.media)}" r="${norm(p.nome) === FILTRO.forn ? 8 : 6}" class="pt ${classe(p)}${norm(p.nome) === FILTRO.forn ? ' sel' : ''}" data-forn="${esc(p.nome)}" tabindex="0"><title>${esc(p.nome)}: ${p.total} divergências · ${NOME_METRICA[METRICA]} médio ${hh(p.t.media)} (${p.t.n} resolvidas). Clique para ver só este fornecedor.</title></circle>`).join('')
+    + nomes.map(p => `<text x="${X(p.total) + 9}" y="${Y(p.t.media) + 4}" class="pt-nome">${esc(p.nome.length > 22 ? p.nome.slice(0, 21) + '…' : p.nome)}</text>`).join('')
+    + '</svg>'
+    + `<p class="vazio legenda-mini">Cada ponto é um fornecedor (até 40, os com mais divergências). As linhas tracejadas são as medianas: no canto vermelho ficam os que têm <b>muitas divergências e demoram</b> para resolver. Âmbar: poucas, mas demoradas. Azul: muitas, mas rápidas.</p>`;
+}
+function desenharFornecedorDetalhe(dv){ // com um fornecedor filtrado: desempenho dele por categoria
+  const ativo = !!FILTRO.forn; $('painelFornDet').classList.toggle('hidden', !ativo); if(!ativo) return;
+  const nomes = [...new Set(dv.map(d => d.fornecedor))], m = mediaTempo(dv), por = new Map();
+  for(const d of dv){ if(!por.has(d.categoria)) por.set(d.categoria, []); por.get(d.categoria).push(d); }
+  $('tituloFornDet').textContent = 'Desempenho: ' + (nomes.length === 1 ? nomes[0] : $('fForn').value + ' (' + nomes.length + ' fornecedores)');
+  $('pFornDet').innerHTML = `<div class="mini-kpis"><span><b>${dv.length}</b> divergências</span><span><b>${dv.filter(d => d.tipo === 'com').length}</b> comerciais</span><span><b>${dv.filter(d => d.tipo === 'tri').length}</b> tributárias</span>`
+    + `<span><b>${dv.filter(recusada).length}</b> recusadas</span><span><b>${m.media != null ? hh(m.media) : '–'}</b> ${NOME_METRICA[METRICA]} médio (${m.n})</span></div>`
+    + `<table class="tab-simples"><thead><tr><th>Categoria</th><th>NFs</th><th>Recusas</th><th>Tempo médio</th></tr></thead><tbody>`
+    + [...por].sort((a, b) => b[1].length - a[1].length).map(([c, l]) => { const t = mediaTempo(l);
+      return `<tr><td>${esc(c)}</td><td>${l.length}</td><td>${l.filter(recusada).length}</td><td>${t.media != null ? hh(t.media) + ` <small class="vazio">(${t.n})</small>` : '<span class="vazio">–</span>'}</td></tr>`; }).join('') + '</tbody></table>'
+    + '<p class="vazio legenda-mini">Use o Período e a Categoria do topo para comparar o desempenho em outros intervalos. A Evolução abaixo também mostra só este fornecedor.</p>';
+}
+const DIAS_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+const DIAS_CURTOS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+function tendencia(dv, modo){ // divergências por dia (ou por semana), separadas por tipo; modo: 'auto' | 'dia' | 'semana'
+  const datas = dv.map(d => d.agenda).filter(Boolean); if(!datas.length) return null;
+  const ini = diaSoma(new Date(Math.min(...datas)), 0), fim = diaSoma(new Date(Math.max(...datas)), 0), dias = Math.round((fim - ini) / 864e5) + 1;
+  const semana = modo === 'semana' || (modo !== 'dia' && dias > 45), passo = semana ? 7 : 1, base = semana ? diaSoma(ini, -((ini.getDay() + 6) % 7)) : ini; // semanas começam na segunda
+  const n = Math.floor(Math.round((fim - base) / 864e5) / passo) + 1, col = Array.from({ length: n }, (_, i) => ({ dia: diaSoma(base, i * passo), com: 0, tri: 0, nd: 0, rec: 0 }));
+  for(const d of dv) if(d.agenda){ const i = Math.floor(Math.round((diaSoma(d.agenda, 0) - base) / 864e5) / passo); col[i][d.tipo]++; if(recusada(d)) col[i].rec++; }
+  const ult = dv.filter(d => d.agenda && d.agenda >= diaSoma(fim, -6)).length, ant = dv.filter(d => d.agenda && d.agenda >= diaSoma(fim, -13) && d.agenda < diaSoma(fim, -6)).length;
+  return { col, semana, ult, ant, fim };
+}
+function desenharTendencia(dv){ // gráfico de colunas: divergências por dia (com o dia da semana) ou por semana
+  const t = tendencia(dv, $('tendAgrupar').value);
   if(!t){ $('pTend').innerHTML = '<p class="vazio">Sem datas de agenda para montar o gráfico.</p>'; $('resumoTend').textContent = ''; return; }
-  const mx = Math.max(1, ...t.col.map(c => c.com + c.tri + c.nd)), passoRot = Math.ceil(t.col.length / 12);
+  const mx = Math.max(1, ...t.col.map(c => c.com + c.tri + c.nd)), passoRot = Math.ceil(t.col.length / (t.semana ? 12 : 16));
   const dif = t.ant ? Math.round((t.ult - t.ant) / t.ant * 100) : null;
   $('resumoTend').innerHTML = `Últimos 7 dias (até ${dataBR(t.fim)}): <b>${t.ult}</b> · 7 dias anteriores: <b>${t.ant}</b>`
     + (dif == null ? '' : ` <span class="var ${dif > 0 ? 'sobe' : dif < 0 ? 'desce' : ''}">${dif > 0 ? '▲ +' : dif < 0 ? '▼ ' : ''}${dif}%</span>`);
-  $('pTend').innerHTML = `<div class="colunas" style="--n:${t.col.length}">` + t.col.map((c, i) => { const tot = c.com + c.tri + c.nd;
-    const rot = (t.semana ? 'Semana de ' : '') + dataBR(c.dia), dica = `${rot}: ${tot} (${c.com} com., ${c.tri} trib.${c.nd ? ', ' + c.nd + ' sem tipo' : ''}${c.rec ? ', ' + c.rec + ' recusadas' : ''})`;
-    return `<div class="coluna" title="${esc(dica)}">${tot ? `<b>${tot}</b>` : ''}<div class="pilha" style="height:${tot / mx * 80}%">`
+  $('pTend').innerHTML = `<div class="colunas" style="--n:${t.col.length}">` + t.col.map((c, i) => { const tot = c.com + c.tri + c.nd, w = c.dia.getDay(), fds = !t.semana && (w === 0 || w === 6);
+    const rot = t.semana ? 'Semana de ' + dataBR(c.dia) : dataBR(c.dia) + ' — ' + DIAS_SEMANA[w], dica = `${rot}: ${tot} (${c.com} com., ${c.tri} trib.${c.nd ? ', ' + c.nd + ' sem tipo' : ''}${c.rec ? ', ' + c.rec + ' recusadas' : ''})`;
+    const mostra = !(i % passoRot), dd = c.dia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    return `<div class="coluna${fds ? ' fds' : ''}" title="${esc(dica)}">${tot ? `<b>${tot}</b>` : ''}<div class="pilha" style="height:${tot / mx * 78}%">`
       + [['tri', c.tri], ['nd', c.nd], ['com', c.com]].filter(([, n]) => n).map(([k, n]) => `<i class="${k}" style="flex:${n}"></i>`).join('')
-      + `</div><span class="rot">${i % passoRot ? '' : c.dia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}</span></div>`; }).join('') + '</div>'
-    + `<p class="vazio legenda-mini">${t.semana ? 'Por semana' : 'Por dia'}, pela DATA/HORA AGENDA. Azul: comerciais. Âmbar: tributárias.</p>`;
+      + `</div><span class="rot">${mostra ? dd + (t.semana ? '' : `<br><em>${DIAS_CURTOS[w]}</em>`) : ''}</span></div>`; }).join('') + '</div>'
+    + `<p class="vazio legenda-mini">${t.semana ? 'Por semana (de segunda a domingo)' : 'Por dia, com o dia da semana (sábados e domingos em destaque)'}, pela DATA/HORA AGENDA. Azul: comerciais. Âmbar: tributárias. Passe o mouse para ver a data completa.</p>`;
+}
+function desenharDiasSemana(dv){ // comparação entre os dias da semana: total e média por dia
+  const datas = dv.map(d => d.agenda).filter(Boolean);
+  if(!datas.length){ $('pDias').innerHTML = '<p class="vazio">Sem datas de agenda.</p>'; return; }
+  const ini = diaSoma(new Date(Math.min(...datas)), 0), fim = diaSoma(new Date(Math.max(...datas)), 0), ocorr = Array(7).fill(0), tot = Array.from({ length: 7 }, () => ({ com: 0, tri: 0, nd: 0 }));
+  for(let d = ini; d <= fim; d = diaSoma(d, 1)) ocorr[d.getDay()]++; // quantas segundas, terças... existem no período
+  for(const d of dv) if(d.agenda) tot[d.agenda.getDay()][d.tipo]++;
+  const ordem = [1, 2, 3, 4, 5, 6, 0], med = w => ocorr[w] ? (tot[w].com + tot[w].tri + tot[w].nd) / ocorr[w] : 0, mx = Math.max(...ordem.map(med)) || 1, maior = ordem.reduce((a, w) => med(w) > med(a) ? w : a, 1);
+  $('pDias').innerHTML = ordem.map(w => { const t = tot[w], n = t.com + t.tri + t.nd, m = med(w);
+    return `<div class="row dia-row${w === maior && n ? ' maior' : ''}"><div class="top"><span>${DIAS_SEMANA[w]}</span><b>${nf(m)} <small>por dia · ${n} no total (${ocorr[w]} ${ocorr[w] === 1 ? 'dia' : 'dias'})</small></b></div>`
+      + `<div class="tr" style="display:flex;width:${m / mx * 100}%">` + [['com', t.com], ['tri', t.tri], ['nd', t.nd]].filter(([, x]) => x).map(([k, x]) => `<div class="fl ${k}" style="width:${x / n * 100}%;border-radius:0"></div>`).join('') + '</div></div>'; }).join('')
+    + '<p class="vazio legenda-mini">Média = divergências daquele dia da semana ÷ quantas vezes ele aparece no período. Assim um período com mais segundas não distorce a comparação. Use o filtro "Dias da semana" do topo para olhar só alguns dias.</p>';
+}
+function desenharAbertura(dv){ // horário de abertura do chamado × tempo de resolução (corrido e útil)
+  const eleg = dv.filter(d => d.status === 'resolvida' && horas(d) != null), abertos = dv.filter(d => inicioTempo(d));
+  const ordemF = ['dentro', 'fim', 'fora', 'naoUtil'], por = Object.fromEntries(ordemF.map(f => [f, []]));
+  for(const d of eleg) por[faixaAbertura(inicioTempo(d))].push(d);
+  const media = (l, fn) => l.length ? l.reduce((a, d) => a + fn(d), 0) / l.length : null;
+  const res = ordemF.map(f => ({ f, n: por[f].length, cor: media(por[f], horas), util: media(por[f], horasUteis) })), mx = Math.max(1e-9, ...res.map(r => r.cor || 0));
+  const E = CONFIG.EXPEDIENTE, faixaTxt = { dentro: `${E.ini}h às ${E.pertoDoFim}h`, fim: `${E.pertoDoFim}h às ${E.fim}h`, fora: `${E.fim}h às ${E.ini}h`, naoUtil: 'sábado, domingo ou feriado' };
+  $('pAbertura').innerHTML = !eleg.length ? '<p class="vazio">Nenhum chamado resolvido com horário de início neste filtro.</p>'
+    : res.map(r => `<div class="row faixa-row f-${r.f}"><div class="top"><span><i class="bola f-${r.f}"></i>${FAIXAS[r.f]} <small class="vazio">(${faixaTxt[r.f]})</small></span><b>${r.n} ${r.n === 1 ? 'chamado' : 'chamados'}</b></div>`
+      + (r.n ? `<div class="barra-dupla"><span class="rot-b">Corrido</span><div class="tr"><div class="fl corrido" style="width:${r.cor / mx * 100}%"></div></div><b>${hh(r.cor)}</b></div>`
+        + `<div class="barra-dupla"><span class="rot-b">Útil</span><div class="tr"><div class="fl util" style="width:${r.util / mx * 100}%"></div></div><b>${hh(r.util)}</b></div>` : '') + '</div>').join('')
+    + `<p class="vazio legenda-mini"><b>Tempo corrido</b>: da abertura à resolução. <b>Tempo útil</b>: só o que passou dentro do expediente (${E.ini}h às ${E.fim}h, de segunda a sexta, sem feriados). Uma grande diferença entre os dois indica que a demora vem do horário de abertura, e não do setor.</p>`;
+  // Chamados abertos por hora do dia
+  const porHora = Array(24).fill(0); for(const d of abertos) porHora[inicioTempo(d).getHours()]++;
+  const mh = Math.max(1, ...porHora), corHora = h => h < E.ini || h >= E.fim ? 'fora' : h >= E.pertoDoFim ? 'fim' : 'dentro';
+  $('pHoras').innerHTML = !abertos.length ? '' : '<div class="colunas horas" style="--n:24">' + porHora.map((n, h) => `<div class="coluna" title="${h}h: ${n} ${n === 1 ? 'chamado aberto' : 'chamados abertos'}">${n ? `<b>${n}</b>` : ''}<div class="pilha f-${corHora(h)}" style="height:${n / mh * 78}%"></div><span class="rot">${h % 2 ? '' : h + 'h'}</span></div>`).join('') + '</div>'
+    + '<p class="vazio legenda-mini">Chamados abertos em cada hora do dia (pelo início registrado). Verde: dentro do expediente. Âmbar: perto do fim. Vermelho: fora do expediente.</p>';
+  // Categorias × faixa de abertura (tempo útil médio, com o corrido ao passar o mouse)
+  const porCat = new Map(); for(const d of eleg){ if(!porCat.has(d.categoria)) porCat.set(d.categoria, []); porCat.get(d.categoria).push(d); }
+  const cats = [...porCat].sort((a, b) => b[1].length - a[1].length).slice(0, 12);
+  $('pAberturaCat').innerHTML = !cats.length ? '' : `<table class="tab-simples"><thead><tr><th>Categoria</th>${ordemF.map(f => `<th><i class="bola f-${f}"></i>${FAIXAS[f]}</th>`).join('')}</tr></thead><tbody>`
+    + cats.map(([c, l]) => `<tr><td>${esc(c)}</td>` + ordemF.map(f => { const x = l.filter(d => faixaAbertura(inicioTempo(d)) === f);
+      return x.length ? `<td title="Tempo corrido médio: ${hh(media(x, horas))}">${hh(media(x, horasUteis))} <small class="vazio">(${x.length})</small></td>` : '<td class="vazio">–</td>'; }).join('') + '</tr>').join('') + '</tbody></table>'
+    + '<p class="vazio legenda-mini">Tempo útil médio por categoria e faixa de abertura (quantidade de chamados entre parênteses). Passe o mouse para ver o tempo corrido.</p>';
 }
 function desenharReincidentes(dv){ // fornecedores com o mesmo motivo várias vezes no período
   const { reincidentes } = motivos(dv);
@@ -912,6 +1162,97 @@ function desenharReincidentes(dv){ // fornecedores com o mesmo motivo várias ve
     + `<span class="r-det">${x.rec ? x.rec + (x.rec === 1 ? ' recusa · ' : ' recusas · ') : ''}última ${dataBR(x.ultima)}</span></button>`).join('')
     : `<p class="vazio">Nenhum fornecedor com o mesmo motivo ${CONFIG.REINCIDENCIA_MIN} vezes ou mais neste período.</p>`;
 }
+/* ===== E-MAIL DE PRIORIDADE (Outlook na Web) =====
+   O painel monta o e-mail com os responsáveis da categoria (arquivo de responsáveis, guardado no banco), mostra a prévia
+   e, ao confirmar, abre o Outlook na Web no navegador já preenchido. Não depende do Outlook instalado no computador. */
+let RESPONSAVEIS = { nome: '', lista: [] }; // [{ categoria, assistente: { nome, email }, comprador: { nome, email } }]
+const emailsDe = t => String(t ?? '').split(/[;,\s]+/).map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+function acharColunasResponsaveis(rows){ // cabeçalho com Categoria e pelo menos Assistente ou Comprador
+  for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
+    const cab = rows[i].map(norm), achar = raiz => cab.map((h, j) => h.includes(raiz) && !NAO_E_NOME.test(h) ? j : -1).filter(j => j >= 0);
+    const cat = cab.findIndex(h => h.includes('categ') && !NAO_E_NOME.test(h)), as = achar('assist'), co = achar('compr');
+    if(cat >= 0 && (as.length || co.length)) return { linha: i, cat, as, co };
+  }
+  return null;
+}
+function papel(rows, c, cols){ // entre as colunas do papel (ex.: assistente), a que tem e-mails e a que tem o nome
+  if(!cols.length) return () => ({ nome: '', email: '' });
+  const corpo = rows.slice(c.linha + 1), arrobas = j => corpo.filter(r => emailsDe(r[j]).length).length;
+  const ordem = [...cols].sort((a, b) => arrobas(b) - arrobas(a)), jE = ordem[0], jN = cols.find(j => j !== jE && !arrobas(j));
+  return r => ({ email: emailsDe(r[jE]).join('; '), nome: jN != null ? String(r[jN] ?? '').trim() : (emailsDe(r[jE]).length ? '' : String(r[jE] ?? '').trim()) });
+}
+async function carregarResponsaveis(f){
+  try{
+    const rows = await lerPlanilha(f, acharColunasResponsaveis), c = acharColunasResponsaveis(rows);
+    if(!c) throw new Error('Não encontrei as colunas. O arquivo precisa de uma coluna Categoria e de colunas de Assistente e/ou Comprador (com os e-mails).');
+    const as = papel(rows, c, c.as), co = papel(rows, c, c.co);
+    const lista = rows.slice(c.linha + 1).map(r => ({ categoria: limparCategoria(r[c.cat]), assistente: as(r), comprador: co(r) }))
+      .filter(x => x.categoria && (x.assistente.email || x.comprador.email));
+    if(!lista.length) throw new Error('Nenhuma linha com categoria e e-mail.');
+    RESPONSAVEIS = { nome: f.name, lista, carregado: new Date().toISOString() };
+    await idbGravar('responsaveis', RESPONSAVEIS); $('erroResp').textContent = '';
+    if(BANCO.ok) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
+    desenharResponsaveis();
+  } catch(e){ $('erroResp').textContent = 'Não foi possível ler o arquivo de responsáveis. ' + (e.message || e); }
+}
+function responsavelDe(cat){ // pela categoria exata; se não houver, por uma linha do grupo (ex.: "BAZAR" vale para Bazar2, Bazar10...)
+  const k = chaveCategoria(cat), g = chaveCategoria(grupoDaCategoria(cat));
+  return RESPONSAVEIS.lista.find(r => chaveCategoria(r.categoria) === k) || RESPONSAVEIS.lista.find(r => chaveCategoria(r.categoria) === g) || null;
+}
+function desenharResponsaveis(){
+  const L = RESPONSAVEIS.lista, cats = new Set(todas().map(d => d.categoria).filter(c => c !== SEM_CATEGORIA)), sem = [...cats].filter(c => !responsavelDe(c)).sort();
+  $('resumoResp').innerHTML = L.length ? `<b>${esc(RESPONSAVEIS.nome)}</b>: ${L.length} ${L.length === 1 ? 'categoria' : 'categorias'} com responsáveis.` + (sem.length ? ` <span class="txt-alerta">${sem.length} ${sem.length === 1 ? 'categoria das NFs não tem' : 'categorias das NFs não têm'} responsável: ${esc(sem.slice(0, 6).join(', '))}${sem.length > 6 ? '…' : ''}</span>` : '') : 'Nenhum arquivo de responsáveis carregado.';
+  $('corpoResp').innerHTML = L.map(r => `<tr><td>${esc(r.categoria)}</td><td>${esc(r.assistente.nome)} <small class="vazio">${esc(r.assistente.email)}</small></td><td>${esc(r.comprador.nome)} <small class="vazio">${esc(r.comprador.email)}</small></td></tr>`).join('')
+    || '<tr><td colspan="3" class="vazio">Carregue o arquivo para ver os responsáveis.</td></tr>';
+  const E = CONFIG.EMAIL; $('admResp').innerHTML = `Sempre em cópia (ADM): <b>${esc(E.adm || 'não configurado')}</b> · ADM Tributária (divergências tributárias): <b>${esc(E.admTributaria || 'não configurado')}</b>`
+    + (!E.adm || !E.admTributaria ? ' <span class="txt-alerta">Preencha em EMAIL, no CONFIG do script.js.</span>' : '');
+}
+function montarEmail(d){ // destinatários, assunto e texto padrão do pedido de prioridade
+  const E = CONFIG.EMAIL, agora = new Date(), r = d.categoria !== SEM_CATEGORIA ? responsavelDe(d.categoria) : null, avisos = [];
+  const para = [...new Set([...emailsDe(r?.assistente.email), ...emailsDe(r?.comprador.email)])];
+  const cc = [...new Set([...emailsDe(E.adm), ...(d.tipo === 'tri' ? emailsDe(E.admTributaria) : [])])];
+  if(d.categoria === SEM_CATEGORIA) avisos.push('A NF está sem categoria: escolha a categoria na Base detalhada para preencher os responsáveis.');
+  else if(!r) avisos.push(`A categoria ${d.categoria} não tem responsáveis no arquivo de responsáveis (aba Categorias). Preencha o "Para" à mão.`);
+  if(d.confianca?.nivel === 'baixa') avisos.push(`A categoria ${d.categoria} foi sugerida com confiança baixa: confira antes de enviar.`);
+  if(!E.adm) avisos.push('O e-mail da ADM não está configurado (EMAIL no CONFIG).');
+  if(d.tipo === 'tri' && !E.admTributaria) avisos.push('O e-mail da ADM Tributária não está configurado (EMAIL no CONFIG).');
+  if(!d.chamado) avisos.push('A NF está sem Nº do chamado: digite o número na Base detalhada antes de enviar.');
+  const ini = inicioPrazo(d), fimPatio = d.resolucao || agora;
+  const tDiv = ini ? hh((agora - ini) / 36e5) + ` (desde ${dataHoraBR(ini)})` : 'não informado';
+  const tPatio = d.chegada ? hh(Math.max(0, fimPatio - d.chegada) / 36e5) + ` (chegada às ${dataHoraBR(d.chegada)})` : 'não informado na planilha';
+  if(!d.chegada) avisos.push('A planilha não trouxe a chegada do veículo: o tempo de pátio sai como "não informado".');
+  const assunto = `PRIORIDADE | Chamado ${d.chamado || 's/ nº'} | NF ${d.nf} | ${d.categoria === SEM_CATEGORIA ? 'sem categoria' : d.categoria} | ${d.fornecedor}`;
+  const corpo = ['Prezados,', '', `Solicitamos PRIORIDADE na tratativa do chamado abaixo, que segue com divergência ${NOME_TIPO[d.tipo].toLowerCase()}:`, '',
+    `• Nº do chamado: ${d.chamado || 'não informado'}`, `• NF: ${d.nf || 'não informada'}`, `• Fornecedor: ${d.fornecedor}`,
+    `• Categoria: ${d.categoria === SEM_CATEGORIA ? 'não informada' : d.categoria}`, `• Divergência: ${d.descricao || NOME_TIPO[d.tipo]}`,
+    `• Tempo total em divergência: ${tDiv}`, `• Tempo de espera do motorista no pátio: ${tPatio}`, `• Senha: ${d.senha} · CD ${nomeDoCD(d.cdCod) || d.cd}`, '',
+    `Pedimos prioridade na análise e retorno para darmos andamento ao recebimento. Sem retorno em até ${CONFIG.PRAZO_RECUSA_MIN} minutos, a NF poderá ser recusada.`, '', 'Atenciosamente,'].join('\n');
+  return { para: para.join('; '), cc: cc.join('; '), assunto, corpo, avisos };
+}
+let EMAIL_ATUAL = null; // NF do e-mail aberto na prévia
+function abrirPreviaEmail(d){
+  EMAIL_ATUAL = d; const m = montarEmail(d);
+  $('emPara').value = m.para; $('emCc').value = m.cc; $('emAssunto').value = m.assunto; $('emCorpo').value = m.corpo;
+  $('emAvisos').innerHTML = m.avisos.map(a => `<li>${esc(a)}</li>`).join(''); $('emAvisos').classList.toggle('hidden', !m.avisos.length);
+  $('emStatus').textContent = d.status === 'prioridade' ? 'A NF já está como Prioridade solicitada.' : 'Ao abrir o e-mail, o status da NF muda para Prioridade solicitada.';
+  $('emMsg').textContent = ''; $('dlgEmail').showModal();
+}
+function marcarPrioridade(d){ if(d.status !== 'prioridade' && !d.resolucao){ definirStatus(d, 'prioridade'); alterou(d); desenharBase(); } }
+function abrirOutlookWeb(){ // abre o Outlook na Web com tudo preenchido (a pessoa confere e clica em Enviar lá)
+  const d = EMAIL_ATUAL; if(!d) return;
+  const q = [['to', $('emPara').value], ['cc', $('emCc').value], ['subject', $('emAssunto').value], ['body', $('emCorpo').value]]
+    .filter(([, v]) => v.trim()).map(([k, v]) => k + '=' + encodeURIComponent(v.trim())).join('&');
+  const janela = window.open(CONFIG.EMAIL.outlookWeb + '?' + q, '_blank'); if(janela) janela.opener = null;
+  marcarPrioridade(d);
+  if(!janela) $('emMsg').textContent = 'O navegador bloqueou a nova aba. Permita pop-ups para este painel ou use "Copiar e-mail".';
+  else $('dlgEmail').close();
+}
+async function copiarEmail(){
+  const t = `Para: ${$('emPara').value}\nCc: ${$('emCc').value}\nAssunto: ${$('emAssunto').value}\n\n${$('emCorpo').value}`;
+  try{ await navigator.clipboard.writeText(t); $('emMsg').textContent = 'Copiado. Cole num e-mail novo do Outlook na Web.'; }
+  catch(e){ $('emCorpo').select(); $('emMsg').textContent = 'Não foi possível copiar sozinho: o texto está selecionado, use Ctrl+C.'; }
+}
+
 /* ===== Exportar as divergências de um período para Excel ===== */
 const dataCampo = d => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
 function abrirExportar(){ // mostra o quadro de exportação, já com as datas do filtro do topo (ou os últimos 7 dias)
@@ -970,21 +1311,24 @@ function baixar(blob, nome){ const a = document.createElement('a'); a.href = URL
 
 let LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; // quantas linhas a Base detalhada desenha agora ("Mostrar mais" aumenta)
 function desenharBase(){
-  const q = norm($('busca').value), agora = new Date();
+  const q = norm($('busca').value), agora = CICLO.agora;
+  desenharVoltar();
   const vs = visiveis(), l = vs.filter(d => !q || norm([d.senha, d.nf, d.fornecedor, d.categoria, d.descricao, d.chamado, d.motivo, STATUS[d.status], NOME_TIPO[d.tipo]].join(' ')).includes(q))
-    .map(d => ({ d, p: prazo(d, agora) })) // mais urgentes primeiro; encerradas por último, as mais recentes antes
+    .map(d => ({ d, p: prazoC(d) })) // mais urgentes primeiro; encerradas por último, as mais recentes antes
     .sort((a, b) => NIVEL_ORDEM[a.p.nivel] - NIVEL_ORDEM[b.p.nivel] || (a.p.nivel === 'fim' ? (b.d.resolucao || 0) - (a.d.resolucao || 0) : (inicioPrazo(a.d) || 0) - (inicioPrazo(b.d) || 0)));
   const mostra = Math.min(l.length, LIMITE_BASE);
   $('contaBase').textContent = l.length + ' de ' + vs.length + ' NFs divergentes' + (VISAO === 'hist' && BANCO.ok ? ' (histórico completo)' : '') + (filtroAtivo() ? ' (com filtros)' : '') + (l.length > mostra ? ' · mostrando ' + mostra : '');
   $('maisBase').classList.toggle('hidden', l.length <= mostra);
   $('maisBase').textContent = 'Mostrar mais ' + Math.min(CONFIG.MAX_LINHAS_BASE, l.length - mostra) + ' de ' + (l.length - mostra) + ' restantes';
   $('corpo').innerHTML = l.slice(0, mostra).map(({ d, p }) => { const h = horas(d);
-    // Tempo: até encerrar (resolvida/recusada) ou, em aberto, desde o início da tratativa
-    const tempo = h != null ? 'em ' + hh(h) : inicioDe(d) ? 'aberta há ' + hh(Math.max(0, (agora - inicioDe(d)) / 36e5)) : '';
+    // Tempo: até encerrar (corrido e, se diferente, o útil) ou, em aberto, desde o início da tratativa
+    const hu = horasUteis(d), tempo = h != null ? 'em ' + hh(h) + (hu != null && Math.abs(hu - h) > .02 ? ' (útil ' + hh(hu) + ')' : '')
+      : d.resolucao ? 'sem horário de início' : inicioDe(d) ? 'aberta há ' + hh(Math.max(0, (agora - inicioDe(d)) / 36e5)) : '';
     const celPrazo = p.nivel === 'fim' ? `<span class="fim">${STATUS[d.status]}</span><span class="prazo-det">${d.resolucao ? dataHoraBR(d.resolucao) : ''}${tempo ? ' · ' + tempo : ''}</span>`
       : !p.nivel ? '<span class="vazio">Sem data</span>'
       : `<span class="prazo ${p.nivel}">${p.texto}</span><span class="prazo-det">${p.det}${tempo ? ' · ' + tempo : ''}</span>`
-        + (p.nivel === 'vencido' ? `<button type="button" class="btn-prioridade" data-prioridade="${esc(d.id)}" title="Muda o status para Prioridade solicitada">Marcar prioridade solicitada</button>` : '');
+        + (p.nivel === 'vencido' ? `<button type="button" class="btn-prioridade" data-email="${esc(d.id)}" title="Monta o e-mail de prioridade para os responsáveis da categoria (com prévia)">Solicitar prioridade ✉</button>`
+          : d.status === 'prioridade' ? `<button type="button" class="link btn-email" data-email="${esc(d.id)}" title="Abrir a prévia do e-mail de prioridade de novo">✉ E-mail de prioridade</button>` : '');
     const tipo = d.tipoArquivo === 'nd' ? seletorTipo(d) : `<span class="tag ${d.tipo}" title="${esc((d.descricao ? 'Divergência: ' + d.descricao + '\nMotivo: ' + d.motivo + '\n' : '') + (d.tipoPorColuna ? 'Definido pelas colunas INI/FIM DIV (divergência sem texto)' : d.tipo === 'nd' ? 'DIVERGÊNCIA DOS PEDIDOS e colunas INI/FIM DIV vazias' : 'Definido pelo texto de DIVERGÊNCIA DOS PEDIDOS'))}">${NOME_TIPO[d.tipo]}${d.tipoPorColuna ? '*' : ''}</span>`;
     return `<tr class="${d.resolucao ? (recusada(d) ? 'recusada' : '') : 'aberta nv-' + (p.nivel || 'sem')}">`
       + `<td data-rot="Status">${seletorStatus(d)}</td>`
@@ -1006,24 +1350,26 @@ function aplicarSalvosLocais(d){ // devolve o que este navegador já tinha marca
 }
 async function definirDados(registros, origem, real = false){ // real: veio de um arquivo (entra no banco); o CSV_INICIAL não entra
   registros.forEach(aplicarSalvosLocais);
-  DADOS = registros; BASE_REAL = real;
+  DADOS = registros; BASE_REAL = real; CAT_SUJO = true;
   let noBanco = '';
   if(real && BANCO.ok){ const r = juntarBase(DADOS, registros.outras); noBanco = ` · banco: ${r.novas} ${r.novas === 1 ? 'nova' : 'novas'}, ${r.atualizadas} ${r.atualizadas === 1 ? 'atualizada' : 'atualizadas'}`; }
   if(!real) VISAO = 'base'; // dados embutidos nunca se misturam com o histórico
-  const rep = registros.length - new Set(registros.map(d => d.id)).size; // mesma senha e mesma NF repetidas
+  const rep = registros.unidas || 0, inval = registros.datasInvalidas || 0; // linhas repetidas unidas e datas impossíveis ignoradas
   const porCD = CONFIG.CDS.map(c => [c, registros.filter(d => d.cdCod === c.codigo).length]).filter(([, n]) => n).map(([c, n]) => c.codigo + ' ' + c.nome + ': ' + n).join(', ');
   $('aviso').textContent = registros.semDivergentes || (origem + ' · ' + registros.length + ' NFs divergentes' + (porCD ? ' (' + porCD + ')' : '')
-    + (rep ? ' · atenção: ' + rep + ' linhas repetem uma senha e NF já listadas' : '')) + noBanco;
+    + (rep ? ' · ' + rep + (rep === 1 ? ' linha repetida (mesma senha e NF) foi unida' : ' linhas repetidas (mesma senha e NF) foram unidas') : '')
+    + (inval ? ' · atenção: ' + inval + (inval === 1 ? ' data impossível foi ignorada' : ' datas impossíveis foram ignoradas') + ' (ex.: 31/02)' : '')) + noBanco;
   redesenhar();
   if(real && BANCO.ok) await enviarPendentes();
 }
 function alterou(d){ // depois de uma escolha na tela: recalcula, guarda no banco e redesenha o painel
-  marcar(d); aplicar(d); if(BANCO.ok && HIST.has(d.id)) salvarBanco(); desenharPainel(); desenharBanco();
+  marcar(d); aplicar(d); if(BANCO.ok && HIST.has(d.id)) salvarBanco(); novoCiclo(); desenharPainel(); desenharBanco();
 }
 
 /* ===== 5) EVENTOS E INÍCIO ===== */
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
+  if(!TROCA_PROGRAMADA && VOLTAR && b.dataset.aba !== 'base'){ VOLTAR = null; desenharVoltar(); } // trocou de aba por conta própria: o "Voltar" deixa de valer
+  document.querySelectorAll('.tab').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
   ['painel','base','categorias','ajuda'].forEach(a => $('aba-' + a).classList.toggle('hidden', a !== b.dataset.aba));
   $('filtros').classList.toggle('hidden', !['painel','base'].includes(b.dataset.aba)); // filtros só no Painel e na Base detalhada
 });
@@ -1031,28 +1377,64 @@ $('btnArq').onclick = () => $('arq').click();
 $('arq').onchange = e => e.target.files[0] && carregarArquivo(e.target.files[0]);
 $('btnVazio').onclick = () => $('arq').click();
 ['fCD','fPeriodo','fDe','fAte','fTurno','fCat','fSit','fForn'].forEach(id => $(id).onchange = () => { LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); });
-$('fLimpar').onclick = () => { $('fPeriodo').value = 'tudo'; $('fDe').value = $('fAte').value = $('fTurno').value = $('fCat').value = $('fSit').value = $('fForn').value = ''; lerFiltros(); redesenhar(); };
-function irParaBase(sit, forn){ // atalho dos indicadores e dos reincidentes: filtra e abre a Base detalhada
+const IDS_FILTROS = ['fCD', 'fPeriodo', 'fDe', 'fAte', 'fTurno', 'fCat', 'fSit', 'fForn'];
+let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba e filtros), para o botão "Voltar"
+const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
+const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ajuda: 'Como usar' };
+function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; }
+function irParaBase(sit, forn, rotulo){ // atalho dos indicadores, fornecedores e reincidentes: guarda a tela atual, filtra e abre a Base detalhada
+  VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), dias: diasMarcados(), rotulo };
   if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn;
-  lerFiltros(); redesenhar(); document.querySelector('.tab[data-aba="base"]').click(); }
-$('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit); };
-$('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn); };
+  LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); irParaAba('base'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+function voltar(){ // volta para a aba e os filtros de antes do atalho
+  if(!VOLTAR) return; const v = VOLTAR; VOLTAR = null;
+  for(const [id, x] of Object.entries(v.vals)) $(id).value = x; marcarDias(v.dias);
+  lerFiltros(); redesenhar(); irParaAba(v.aba);
+}
+function desenharVoltar(){
+  $('barraVoltar').classList.toggle('hidden', !VOLTAR);
+  if(VOLTAR) $('barraVoltar').innerHTML = `<button type="button" class="btn-voltar" id="btnVoltar">← Voltar ao ${esc(NOME_ABA[VOLTAR.aba])}</button>`
+    + `<span>Você abriu esta lista a partir do ${esc(NOME_ABA[VOLTAR.aba])}${VOLTAR.rotulo ? ': <b>' + esc(VOLTAR.rotulo) + '</b>' : ''}. Os filtros de antes voltam ao clicar em Voltar.</span>`;
+}
+$('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) return;
+  if(FILTRO.sit === b.dataset.sit){ $('fSit').value = ''; lerFiltros(); redesenhar(); return; } // indicador já selecionado: clicar de novo tira o filtro
+  irParaBase(b.dataset.sit, null, b.querySelector('span')?.textContent); };
+$('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
+$('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn, 'fornecedor reincidente ' + b.dataset.forn); };
+function filtrarFornecedor(nome){ $('fForn').value = norm(nome) === FILTRO.forn ? '' : nome; lerFiltros(); redesenhar(); } // clicar de novo tira o filtro
+$('pForn').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
+$('pDisp').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
+$('pDisp').onkeydown = e => { const b = e.target.closest('[data-forn]'); if(b && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); filtrarFornecedor(b.dataset.forn); } };
+$('filtrosAtivos').onclick = e => { const b = e.target.closest('[data-limpar]'); if(b) limparFiltro(b.dataset.limpar); };
+$('barraVoltar').onclick = e => { if(e.target.closest('#btnVoltar')) voltar(); };
+$('fDias').onclick = e => { const b = e.target.closest('button[data-dia]'); if(!b) return;
+  b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); };
+$('fMetrica').onclick = e => { const b = e.target.closest('button[data-metrica]'); if(!b) return; METRICA = b.dataset.metrica;
+  try{ localStorage.setItem('painel-senhas-metrica', METRICA); } catch(x){} desenharMetrica(); novoCiclo(); desenharPainel(); desenharBase(); };
+function desenharMetrica(){ document.querySelectorAll('#fMetrica button').forEach(b => { const on = b.dataset.metrica === METRICA; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
+desenharMetrica();
+['fornOrdem', 'tendAgrupar'].forEach(id => $(id).onchange = () => { novoCiclo(); desenharPainel(); });
 $('btnExportar').onclick = abrirExportar;
 $('expGerar').onclick = exportarExcel;
 $('expFechar').onclick = () => $('quadroExportar').classList.add('hidden');
 $('maisBase').onclick = () => { LIMITE_BASE += CONFIG.MAX_LINHAS_BASE; desenharBase(); };
-$('corpo').onclick = e => { // botão da coluna Prazo: atalho para mudar o status para Prioridade solicitada
-  const b = e.target.closest('[data-prioridade]'); if(!b) return;
-  const d = acharRegistro(b.dataset.prioridade); if(!d) return;
-  definirStatus(d, 'prioridade'); alterou(d); desenharBase();
+$('corpo').onclick = e => { // botão da coluna Prazo: prévia do e-mail de prioridade
+  const b = e.target.closest('[data-email]'); if(!b) return;
+  const d = acharRegistro(b.dataset.email); if(d) abrirPreviaEmail(d);
 };
+$('emAbrir').onclick = abrirOutlookWeb;
+$('emCopiar').onclick = copiarEmail;
+$('emSoMarcar').onclick = () => { if(EMAIL_ATUAL) marcarPrioridade(EMAIL_ATUAL); $('dlgEmail').close(); };
+$('emCancelar').onclick = () => $('dlgEmail').close();
+$('btnResp').onclick = () => $('arqResp').click();
+$('arqResp').onchange = e => { if(e.target.files[0]) carregarResponsaveis(e.target.files[0]); e.target.value = ''; };
 setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém estiver digitando nela)
-  if(!todas().length) return; desenharPainel();
+  if(!todas().length) return; novoCiclo(); desenharPainel();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }, 30000);
 $('fVisao').onclick = e => { const v = e.target.dataset?.visao; if(v){ VISAO = v; redesenhar(); } };
 document.addEventListener('click', e => { const b = $('banco').querySelector('details[open]'); if(b && !b.contains(e.target)) b.open = false; }); // fecha o quadro do banco ao clicar fora
-$('filtroTipo').onchange = desenharPainel;
+$('filtroTipo').onchange = () => { novoCiclo(); desenharPainel(); };
 $('corpo').onchange = e => {
   const c = e.target;
   if(c.dataset.tipo){ // seletor de tipo: grava a escolha (navegador e banco)
@@ -1065,7 +1447,7 @@ $('corpo').onchange = e => {
     const d = acharRegistro(c.dataset.cat); if(!d) return;
     const sv = lerSalvo(CONFIG.CHAVE_CATEGORIAS);
     d.categoriaManual = c.value || null; if(c.value) sv[d.id] = c.value; else delete sv[d.id];
-    gravarSalvo(sv, CONFIG.CHAVE_CATEGORIAS); c.title = c.value || 'Escolha a categoria'; c.classList.remove('auto');
+    gravarSalvo(sv, CONFIG.CHAVE_CATEGORIAS); c.title = c.value || 'Escolha a categoria'; c.classList.remove('auto'); CAT_SUJO = true;
     if(c.value && !regraDoFornecedor(d.fornecedor)){ // 1ª escolha para este fornecedor: vira regra e sugere a mesma categoria nas outras NFs dele
       salvarRegra(d.fornecedor, c.value, 'aprendida'); const w = c.closest('.tab-wrap'), y = w.scrollTop;
       alterou(d); redesenhar(); w.scrollTop = y; return; }
@@ -1099,4 +1481,5 @@ try{
 idbLer('produtos').then(p => { // volta o arquivo de produtos usado da última vez (o do banco, se houver, vale mais)
   const r = p?.resumo || (p?.lista && resumirProdutos(p.lista));
   if(r?.length && !PRODUTOS.total){ indexarProdutos(p.nome, r); PRODUTOS.colunas = p.colunas || ''; redesenhar(); } });
+idbLer('responsaveis').then(r => { if(r?.lista?.length && !RESPONSAVEIS.lista.length){ RESPONSAVEIS = r; desenharResponsaveis(); } }); // responsáveis guardados neste navegador
 iniciarBanco(); // entra no banco se o login estiver guardado neste navegador

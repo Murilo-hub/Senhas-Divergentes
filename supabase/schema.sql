@@ -91,3 +91,29 @@ create policy "time altera" on public.produtos for update to authenticated using
 
 revoke all on public.registros, public.regras, public.produtos from anon;
 grant select, insert, update on public.registros, public.regras, public.produtos to authenticated;
+
+-- =====================================================================
+-- Configurações do time (ex.: arquivo de responsáveis por categoria do e-mail de prioridade).
+-- Adicionado depois: se você já tinha rodado este arquivo antes, rode-o de novo (nada é apagado).
+-- =====================================================================
+create table if not exists public.configuracoes (
+  chave        text primary key,                -- ex.: 'responsaveis'
+  valor        jsonb not null,
+  alterado     timestamptz not null default now(),
+  alterado_por text
+);
+
+drop trigger if exists carimbo on public.configuracoes;
+create trigger carimbo before insert or update on public.configuracoes
+  for each row execute function public.carimbar_alteracao();
+
+alter table public.configuracoes enable row level security;
+drop policy if exists "time le"     on public.configuracoes;
+drop policy if exists "time inclui" on public.configuracoes;
+drop policy if exists "time altera" on public.configuracoes;
+create policy "time le"     on public.configuracoes for select to authenticated using (true);
+create policy "time inclui" on public.configuracoes for insert to authenticated with check (true);
+create policy "time altera" on public.configuracoes for update to authenticated using (true) with check (true);
+
+revoke all on public.configuracoes from anon;
+grant select, insert, update on public.configuracoes to authenticated;

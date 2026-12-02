@@ -56,6 +56,11 @@
     <label><span>De</span><input type="date" id="fDe"></label>
     <label><span>Até</span><input type="date" id="fAte"></label>
   </span>
+  <div class="campo"><span>Dias da semana</span>
+    <div class="dias" id="fDias" role="group" aria-label="Dias da semana">
+      <button type="button" data-dia="1" aria-pressed="false">Seg</button><button type="button" data-dia="2" aria-pressed="false">Ter</button><button type="button" data-dia="3" aria-pressed="false">Qua</button><button type="button" data-dia="4" aria-pressed="false">Qui</button><button type="button" data-dia="5" aria-pressed="false">Sex</button><button type="button" data-dia="6" aria-pressed="false">Sáb</button><button type="button" data-dia="0" aria-pressed="false">Dom</button>
+    </div>
+  </div>
   <label class="campo"><span>Turno</span><select id="fTurno"></select></label>
   <label class="campo"><span>Categoria</span><select id="fCat" class="f-cat"></select></label>
   <label class="campo"><span>Situação</span>
@@ -74,12 +79,19 @@
         <option value="recusa_total">Recusa total</option>
         <option value="recusa_parcial">Recusa parcial</option>
       </optgroup>
+      <option value="conferir">Categoria a conferir (confiança baixa)</option>
     </select>
   </label>
   <label class="campo"><span>Fornecedor</span><input id="fForn" type="search" list="listaFiltroForn" placeholder="Todos" class="f-forn"><datalist id="listaFiltroForn"></datalist></label>
-  <button type="button" id="fLimpar" class="link hidden">Limpar filtros</button>
+  <div class="campo campo-metrica"><span>Tempo nas médias</span>
+    <div class="visao" id="fMetrica" role="group" aria-label="Tempo usado nas médias">
+      <button type="button" data-metrica="corrido" title="Da abertura à resolução, contando noites, fins de semana e feriados">Corrido</button><button type="button" data-metrica="util" title="Só o tempo dentro do expediente (08h às 18h, segunda a sexta, sem feriados)">Útil</button>
+    </div>
+  </div>
   <span class="campo-visao" id="fVisao"></span>
 </div>
+<!-- Filtros aplicados agora, em etiquetas (× tira cada um) -->
+<div class="filtros-ativos" id="filtrosAtivos" aria-live="polite"></div>
 <div class="aviso" id="aviso"></div>
 
 <!-- ===== ABA 1: PAINEL ===== -->
@@ -92,23 +104,44 @@
   <div class="aviso" id="avisoCat"></div>
   <div class="kpis" id="kpis"></div>
   <div class="painel">
-    <div class="bar" style="margin-bottom:8px"><h2 style="margin:0">Top fornecedores com mais divergências</h2>
-      <select id="filtroTipo"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></div>
+    <div class="bar" style="margin-bottom:8px"><h2 style="margin:0">Top fornecedores</h2>
+      <span class="controles"><select id="fornOrdem" aria-label="Ordenar fornecedores"><option value="qtd">Mais divergências</option><option value="tempo">Maior tempo médio</option></select>
+      <select id="filtroTipo" aria-label="Tipo de divergência"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></span></div>
     <div id="pForn"></div>
   </div>
+  <div class="painel hidden" id="painelFornDet">
+    <h2 id="tituloFornDet">Desempenho do fornecedor</h2>
+    <div id="pFornDet"></div>
+  </div>
   <div class="painel">
-    <div class="bar" style="margin-bottom:6px"><h2 style="margin:0">Evolução das divergências</h2><span class="vazio" id="resumoTend"></span></div>
+    <h2>Fornecedores: quantidade × tempo médio de resolução</h2>
+    <div id="pDisp"></div>
+  </div>
+  <div class="painel">
+    <div class="bar" style="margin-bottom:6px"><h2 style="margin:0">Evolução das divergências</h2>
+      <span class="controles"><span class="vazio" id="resumoTend"></span><select id="tendAgrupar" aria-label="Agrupar a evolução"><option value="auto">Agrupar: automático</option><option value="dia">Por dia</option><option value="semana">Por semana</option></select></span></div>
     <div id="pTend"></div>
+  </div>
+  <div class="grid">
+    <div class="painel"><h2>Divergências por dia da semana</h2><div id="pDias"></div></div>
+    <div class="painel"><h2>Horário de abertura × tempo de resolução</h2><div id="pAbertura"></div></div>
+  </div>
+  <div class="painel">
+    <h2>Horário de abertura dos chamados</h2>
+    <div id="pHoras"></div>
+    <div id="pAberturaCat" class="tabela-rolavel"></div>
   </div>
   <div class="painel"><h2>Fornecedores reincidentes</h2><p class="vazio legenda-mini">Mesmo motivo várias vezes no período filtrado. Clique para ver as NFs do fornecedor.</p><div id="pReinc" class="lista-reinc"></div></div>
   <div class="grid">
-    <div class="painel"><h2>Categorias com maior tempo de resolução: comerciais</h2><div id="pCom"></div></div>
-    <div class="painel"><h2>Categorias com maior tempo de resolução: tributárias</h2><div id="pTri"></div></div>
+    <div class="painel"><h2>Tempo médio de resolução por categoria: comerciais</h2><div id="pCom"></div></div>
+    <div class="painel"><h2>Tempo médio de resolução por categoria: tributárias</h2><div id="pTri"></div></div>
   </div>
+  <p class="vazio nota-mini">Tempo médio = soma dos tempos ÷ quantidade de chamados <b>resolvidos</b> com horário de início registrado (INI DIV da planilha ou a hora em que o status virou "Chamado aberto"). Recusados e em aberto não entram. Usando: <b id="rotMetricaCat"></b>.</p>
 </section>
 
 <!-- ===== ABA 2: BASE DETALHADA ===== -->
 <section id="aba-base" class="hidden">
+  <div class="barra-voltar hidden" id="barraVoltar"></div>
   <div class="painel">
     <div class="bar"><input id="busca" type="search" placeholder="Buscar por senha, NF, fornecedor, categoria, chamado…" style="flex:1;min-width:220px"><span class="vazio" id="contaBase"></span><button type="button" id="btnExportar">⬇ Exportar Excel</button></div>
     <div class="quadro-exportar hidden" id="quadroExportar">
@@ -139,6 +172,15 @@
     <h2>Fornecedores da base no arquivo de produtos</h2>
     <p class="vazio" id="resumoLigacao"></p>
     <div class="tab-wrap"><table><thead><tr><th>Fornecedor na base</th><th>NFs</th><th>Encontrado no arquivo como</th><th>Categoria aplicada</th></tr></thead><tbody id="corpoLigacao"></tbody></table></div>
+  </div>
+  <div class="painel">
+    <h2>Responsáveis por categoria (e-mail de prioridade)</h2>
+    <p class="vazio">Arquivo Excel ou CSV com uma linha por categoria e as colunas <b>Categoria</b>, <b>Assistente</b> e <b>Comprador</b> (com os e-mails; pode ter também colunas com os nomes). Carregue uma vez: ele fica no banco para o time todo e pode ser substituído carregando outro. Também vale uma linha só com o grupo (ex.: "BAZAR" para todos os Bazar).</p>
+    <div class="bar"><label><input type="file" id="arqResp" accept=".csv,.xlsx,.xlsm,.xls,.htm,.html" class="hidden"><button id="btnResp" type="button">Carregar arquivo de responsáveis</button></label>
+      <span class="vazio" id="resumoResp" style="flex:1"></span></div>
+    <p class="erro" id="erroResp"></p>
+    <p class="vazio mini" id="admResp"></p>
+    <div class="tab-wrap" style="max-height:300px"><table class="tab-simples"><thead><tr><th>Categoria</th><th>Assistente</th><th>Comprador</th></tr></thead><tbody id="corpoResp"></tbody></table></div>
   </div>
   <div class="painel">
     <h2>Regras por fornecedor</h2>
@@ -235,8 +277,12 @@
     <h3>Prazos, prioridade e recusa</h3>
     <p>O prazo conta a partir do início do chamado (<code>INI DIV</code> da planilha; sem ele, a hora em que o status virou Chamado aberto; sem ela, a agenda). <b>Comercial: 1 hora. Tributária: 3 horas.</b> Passou disso sem solução, a NF fica vermelha com <b>Pedir prioridade</b>. Depois de pedir prioridade, de 30 minutos a 1 hora sem solução, ela mostra <b>Avaliar recusa</b> e depois <b>Recusar NF</b>. O indicador <b>Fora do prazo</b>, no Painel, mostra quantas NFs precisam de ação. O painel atualiza os prazos sozinho a cada 30 segundos.</p>
     <p>Os prazos ficam em <code>PRAZO_PRIORIDADE</code>, <code>AVISO_ANTES_MIN</code>, <code>PRAZO_RECUSA_MIN</code> e <code>AVISO_RECUSA_MIN</code>, todos no <code>CONFIG</code>.</p>
+    <h3>E-mail de prioridade</h3>
+    <p>Quando o prazo vence, a coluna Prazo mostra <b>Solicitar prioridade ✉</b>. O painel monta o e-mail com o nº do chamado, a NF, o fornecedor, a categoria, o tempo total em divergência e o tempo de espera do motorista no pátio, e coloca como destinatários o <b>assistente</b> e o <b>comprador</b> da categoria (arquivo de responsáveis, na aba Categorias), com a <b>ADM</b> sempre em cópia e a <b>ADM Tributária</b> quando a divergência é tributária. Confira a prévia (tudo pode ser editado) e clique em <b>Abrir no Outlook Web</b>: o e-mail abre no navegador, já preenchido, e você só clica em Enviar. O status da NF muda para Prioridade solicitada. Se o navegador bloquear a nova aba, use <b>Copiar e-mail</b>. Os e-mails da ADM ficam em <code>EMAIL</code> no <code>CONFIG</code>.</p>
+    <h3>Tempo corrido e tempo útil</h3>
+    <p><b>Tempo corrido</b> é da abertura à resolução do chamado. <b>Tempo útil</b> conta só o que passou dentro do expediente (08h às 18h, de segunda a sexta, sem feriados nacionais, Carnaval, Sexta-feira Santa e Corpus Christi; feriados locais em <code>FERIADOS</code> no <code>CONFIG</code>). Escolha qual usar nas médias em <b>Tempo nas médias</b>, nos filtros do topo. As médias usam só chamados <b>resolvidos</b> com horário de início (INI DIV da planilha ou a hora em que o status virou Chamado aberto); os sem início ficam de fora e o painel mostra quantos. O quadro <b>Horário de abertura × tempo de resolução</b> separa os chamados abertos dentro do expediente, perto do fim (16h às 18h), fora do expediente e em fim de semana ou feriado.</p>
     <h3>Categorias automáticas</h3>
-    <p>Na aba <b>Categorias</b>, o painel sugere a categoria das NFs que não têm uma. Ordem: 1) a categoria mais comum dos produtos do fornecedor no arquivo de produtos (pelo CNPJ ou pelo nome, sem LTDA, S.A. etc.); 2) a regra do fornecedor, para quem não está no arquivo. A escolhida na tela sempre vale mais. A da planilha também, mas só se for uma das categorias da lista. A tabela <b>Fornecedores da base no arquivo de produtos</b> mostra com quem cada fornecedor foi ligado e quais não foram encontrados. O arquivo de produtos fica guardado neste navegador. Regras fixas podem ser escritas em <code>FORNECEDOR_CATEGORIA</code> no <code>CONFIG</code>, e os nomes de coluna aceitos ficam em <code>COLUNAS_PRODUTOS</code>.</p>
+    <p>Na aba <b>Categorias</b>, o painel sugere a categoria das NFs que não têm uma. Ordem: 1) as escolhas do time para aquele fornecedor (3 ou mais, com 80% iguais); 2) a categoria mais comum dos produtos do fornecedor no arquivo de produtos (pelo CNPJ ou pelo nome, sem LTDA, S.A. etc.); 3) a regra do fornecedor; 4) poucas escolhas do time. Cada sugestão tem um <b>nível de confiança</b>: alta (80% ou mais dos produtos do fornecedor na categoria), média (60% a 80%, aparece a porcentagem) ou baixa (abaixo de 60%, aparece <b>⚠ Conferir</b>). Fornecedores que vendem de várias categorias ficam com confiança baixa: use a Situação <b>Categoria a conferir</b> (ou o indicador no Painel) para revisar essas NFs. Passe o mouse na categoria para ver de onde veio a sugestão. A escolhida na tela sempre vale mais. A da planilha também, mas só se for uma das categorias da lista. A tabela <b>Fornecedores da base no arquivo de produtos</b> mostra com quem cada fornecedor foi ligado e quais não foram encontrados. O arquivo de produtos fica guardado neste navegador. Regras fixas podem ser escritas em <code>FORNECEDOR_CATEGORIA</code> no <code>CONFIG</code>, e os nomes de coluna aceitos ficam em <code>COLUNAS_PRODUTOS</code>.</p>
     <h3>Como alterar o painel</h3>
     <p>Todo ajuste simples está no bloco <code>CONFIG</code>, no início do arquivo <code>script.js</code>, com comentários. Exemplos: mudar o top 10 para top 5 (<code>TOP_N</code>), usar a mediana em vez da média (<code>METRICA_TEMPO</code>), aceitar outros nomes de coluna (<code>COLUNAS</code>) ou fixar os dados dentro da página (<code>CSV_INICIAL</code>). A lista de categorias do seletor fica em <code>CATEGORIAS</code>: para incluir, tirar ou corrigir uma categoria, edite ali. As cores ficam no início do arquivo <code>style.css</code>. As cores do status Resolvida ficam em <code>--chk</code> e as do prazo em <code>--ok</code>, <code>--tri</code> e <code>--abx</code>. As cores do destaque das senhas em aberto ficam em <code>--ab</code> (fundo) e <code>--abx</code> (faixa e selo), no início do <code>style.css</code>.</p>
     <h3>Compartilhar com o time</h3>
@@ -244,6 +290,24 @@
   </div>
 </section>
 </main>
+
+<!-- Prévia do e-mail de prioridade: confira e abra no Outlook na Web -->
+<dialog id="dlgEmail" class="dlg-email" aria-labelledby="emTitulo">
+  <h2 id="emTitulo">E-mail de prioridade</h2>
+  <ul class="em-avisos hidden" id="emAvisos"></ul>
+  <label class="campo em-campo"><span>Para (assistente e comprador da categoria)</span><input type="text" id="emPara"></label>
+  <label class="campo em-campo"><span>Cc (ADM e, se tributária, ADM Tributária)</span><input type="text" id="emCc"></label>
+  <label class="campo em-campo"><span>Assunto</span><input type="text" id="emAssunto"></label>
+  <label class="campo em-campo"><span>Mensagem</span><textarea id="emCorpo" rows="14"></textarea></label>
+  <p class="vazio mini" id="emStatus"></p>
+  <div class="em-acoes">
+    <button type="button" id="emAbrir" class="primario">Abrir no Outlook Web</button>
+    <button type="button" id="emCopiar">Copiar e-mail</button>
+    <button type="button" id="emSoMarcar" class="link">Só marcar Prioridade solicitada</button>
+    <button type="button" id="emCancelar" class="link">Cancelar</button>
+    <span class="vazio" id="emMsg"></span>
+  </div>
+</dialog>
 
 <script src="script.js"></script>
 </body>
