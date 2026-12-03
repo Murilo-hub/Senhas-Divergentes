@@ -67,6 +67,7 @@
     <select id="fSit">
       <option value="">Todas</option>
       <option value="abertas">Em aberto</option>
+      <option value="encerradas">Encerradas (resolvidas ou recusadas)</option>
       <option value="fora">Fora do prazo</option>
       <option value="pedir">Pedir prioridade</option>
       <option value="recusar">Avaliar / recusar</option>
@@ -104,9 +105,15 @@
   <div class="aviso" id="avisoCat"></div>
   <div class="kpis" id="kpis"></div>
   <div class="painel">
-    <div class="bar" style="margin-bottom:8px"><h2 style="margin:0">Top fornecedores</h2>
-      <span class="controles"><select id="fornOrdem" aria-label="Ordenar fornecedores"><option value="qtd">Mais divergências</option><option value="tempo">Maior tempo médio</option></select>
-      <select id="filtroTipo" aria-label="Tipo de divergência"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></span></div>
+    <h2>Fornecedores e tempo de resolução</h2>
+    <div class="tf-filtros">
+      <label class="campo"><span>Fornecedor</span><select id="tfForn"></select></label>
+      <label class="campo"><span>Categoria</span><select id="tfCat" class="f-cat"></select></label>
+      <label class="campo"><span>Tipo</span><select id="filtroTipo" aria-label="Tipo de divergência"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></label>
+      <label class="campo"><span>Ordenar por</span><select id="fornOrdem" aria-label="Ordenar fornecedores"><option value="qtd">Mais divergências</option><option value="tempo">Maior tempo médio por chamado</option></select></label>
+    </div>
+    <p class="vazio legenda-mini tf-nota">Fornecedor e Categoria são os mesmos filtros do topo da página: escolher aqui muda lá também, e todo o Painel acompanha.</p>
+    <div class="tf-resumo" id="tfResumo"></div>
     <div id="pForn"></div>
   </div>
   <div class="painel hidden" id="painelFornDet">
@@ -201,7 +208,7 @@
   <div class="painel ajuda">
     <h2>Como usar</h2>
     <ol>
-      <li>Clique em <b>Carregar planilha</b> e escolha a base do dia exportada do sistema (<code>.xls</code>, <code>.xlsx</code>, <code>.xlsm</code> ou <code>.csv</code>), com uma linha por senha. Só entram as senhas com <b>DIVERGENTE</b> na coluna <code>STATUS</code>. As finalizadas, recusadas e as que não compareceram ficam de fora.
+      <li>Clique em <b>Carregar planilha</b> e escolha a base do dia exportada do sistema (<code>.xls</code>, <code>.xlsx</code>, <code>.xlsm</code> ou <code>.csv</code>), com uma linha por senha. Entram <b>todas as senhas que tiveram divergência</b>, estejam elas em aberto, finalizadas ou recusadas: assim uma base de 01/10 a 01/11 mostra tudo o que teve divergência no período, com o desfecho de cada NF. Senhas que nunca tiveram divergência ficam de fora.
         <ul>
           <li>Se aparecer o aviso de que o arquivo é só a “capa” de uma página do Excel: ao lado do <code>.xls</code> existe uma pasta com o mesmo nome terminada em <code>_arquivos</code>. Carregue o arquivo <code>sheet001.htm</code> de dentro dela. Outra saída é abrir o <code>.xls</code> no Excel e usar <b>Salvar como &gt; Pasta de Trabalho do Excel (.xlsx)</b>.</li>
         </ul>
@@ -253,7 +260,9 @@
     <p>O painel acha o cabeçalho sozinho, mesmo que a exportação tenha linhas de título antes. As outras colunas da planilha são ignoradas.</p>
     <ul>
       <li><code>SENHA</code>, <code>CD</code> e <code>FORNECEDOR</code>: texto. Só os CDs definidos em <code>CDS</code> no <code>CONFIG</code> (hoje <code>910</code> Arujá, <code>956</code> Anhanguera e <code>915</code> Cajamar) entram no painel. Para incluir outro CD, acrescente uma linha em <code>CDS</code>.</li>
-      <li><code>STATUS</code>: só entram as senhas com <b>DIVERGENTE</b>. Se a planilha não tiver esta coluna, entram as linhas com <code>DIVERGÊNCIA DOS PEDIDOS</code> preenchida.</li>
+      <li><b>Quais senhas entram:</b> as que <b>tiveram divergência</b>, qualquer que seja o STATUS atual. Basta um destes sinais: STATUS <b>DIVERGENTE</b>, horário em <code>INI DIV COM/TRIB</code> ou <code>FIM DIV COM/TRIB</code>, <code>TEMPO DIV COM/TRIB</code> maior que zero ou texto em <code>DIVERGÊNCIA DOS PEDIDOS</code>.</li>
+      <li><code>STATUS</code>: diz o <b>desfecho</b> da NF. DIVERGENTE = em aberto; FINALIZADO (ou LIBERADO, CONCLUÍDO) = Resolvida; RECUSADO = Recusa total ou parcial, conforme <code>TIPO RECUSA</code>. <code>SETOR RECUSA</code>, <code>MOTIVO RECUSA</code> e <code>DETALHE RECUSA</code> aparecem na Base detalhada (passe o mouse no Status) e na exportação. Os textos de STATUS reconhecidos ficam em <code>STATUS_DESFECHO</code> no <code>CONFIG</code>.</li>
+      <li><code>DATA/HORA CHEG</code> e <code>HORA LIBERAÇÃO</code>: chegada e liberação do veículo, usadas no tempo de espera no pátio do e-mail de prioridade.</li>
       <li><code>DATA/HORA AGENDA</code>: data e hora do agendamento.</li>
       <li><code>DIVERGÊNCIA DOS PEDIDOS</code>: define o tipo da divergência. Se citar tributo, ICMS, IPI, NCM, CFOP ou termos parecidos, a senha é <b>tributária</b>. Com outro texto, é <b>comercial</b>.</li>
       <li><code>INI DIV COM</code>, <code>FIM DIV COM</code>, <code>INI DIV TRIB</code> e <code>FIM DIV TRIB</code>: início e fim da tratativa de cada tipo.
@@ -280,7 +289,7 @@
     <h3>E-mail de prioridade</h3>
     <p>Quando o prazo vence, a coluna Prazo mostra <b>Solicitar prioridade ✉</b>. O painel monta o e-mail com o nº do chamado, a NF, o fornecedor, a categoria, o tempo total em divergência e o tempo de espera do motorista no pátio, e coloca como destinatários o <b>assistente</b> e o <b>comprador</b> da categoria (arquivo de responsáveis, na aba Categorias), com a <b>ADM</b> sempre em cópia e a <b>ADM Tributária</b> quando a divergência é tributária. Confira a prévia (tudo pode ser editado) e clique em <b>Abrir no Outlook Web</b>: o e-mail abre no navegador, já preenchido, e você só clica em Enviar. O status da NF muda para Prioridade solicitada. Se o navegador bloquear a nova aba, use <b>Copiar e-mail</b>. Os e-mails da ADM ficam em <code>EMAIL</code> no <code>CONFIG</code>.</p>
     <h3>Tempo corrido e tempo útil</h3>
-    <p><b>Tempo corrido</b> é da abertura à resolução do chamado. <b>Tempo útil</b> conta só o que passou dentro do expediente (08h às 18h, de segunda a sexta, sem feriados nacionais, Carnaval, Sexta-feira Santa e Corpus Christi; feriados locais em <code>FERIADOS</code> no <code>CONFIG</code>). Escolha qual usar nas médias em <b>Tempo nas médias</b>, nos filtros do topo. As médias usam só chamados <b>resolvidos</b> com horário de início (INI DIV da planilha ou a hora em que o status virou Chamado aberto); os sem início ficam de fora e o painel mostra quantos. O quadro <b>Horário de abertura × tempo de resolução</b> separa os chamados abertos dentro do expediente, perto do fim (16h às 18h), fora do expediente e em fim de semana ou feriado.</p>
+    <p><b>Tempo corrido</b> é da abertura à resolução do chamado (sem os horários de INI/FIM DIV, numa NF já encerrada, vale o <code>TEMPO DIV COM/TRIB</code> medido pelo Continuum). <b>Tempo útil</b> conta só o que passou dentro do expediente (08h às 18h, de segunda a sexta, sem feriados nacionais, Carnaval, Sexta-feira Santa e Corpus Christi; feriados locais em <code>FERIADOS</code> no <code>CONFIG</code>). Escolha qual usar nas médias em <b>Tempo nas médias</b>, nos filtros do topo. As médias usam só chamados <b>resolvidos</b> com horário de início (INI DIV da planilha ou a hora em que o status virou Chamado aberto); os sem início ficam de fora e o painel mostra quantos. O quadro <b>Horário de abertura × tempo de resolução</b> separa os chamados abertos dentro do expediente, perto do fim (16h às 18h), fora do expediente e em fim de semana ou feriado.</p>
     <h3>Categorias automáticas</h3>
     <p>Na aba <b>Categorias</b>, o painel sugere a categoria das NFs que não têm uma. Ordem: 1) as escolhas do time para aquele fornecedor (3 ou mais, com 80% iguais); 2) a categoria mais comum dos produtos do fornecedor no arquivo de produtos (pelo CNPJ ou pelo nome, sem LTDA, S.A. etc.); 3) a regra do fornecedor; 4) poucas escolhas do time. Cada sugestão tem um <b>nível de confiança</b>: alta (80% ou mais dos produtos do fornecedor na categoria), média (60% a 80%, aparece a porcentagem) ou baixa (abaixo de 60%, aparece <b>⚠ Conferir</b>). Fornecedores que vendem de várias categorias ficam com confiança baixa: use a Situação <b>Categoria a conferir</b> (ou o indicador no Painel) para revisar essas NFs. Passe o mouse na categoria para ver de onde veio a sugestão. A escolhida na tela sempre vale mais. A da planilha também, mas só se for uma das categorias da lista. A tabela <b>Fornecedores da base no arquivo de produtos</b> mostra com quem cada fornecedor foi ligado e quais não foram encontrados. O arquivo de produtos fica guardado neste navegador. Regras fixas podem ser escritas em <code>FORNECEDOR_CATEGORIA</code> no <code>CONFIG</code>, e os nomes de coluna aceitos ficam em <code>COLUNAS_PRODUTOS</code>.</p>
     <h3>Como alterar o painel</h3>
