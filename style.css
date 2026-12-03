@@ -1717,6 +1717,13 @@ tr.recusada td {
   :root:not([data-theme="light"]) .selo-conferir { color: #1a1000; }
 }
 
+/* Motivo da recusa (vindo da planilha) embaixo do desfecho, na coluna Prazo */
+.motivo-rec {
+  color: var(--abx);
+  font-weight: 600;
+  cursor: help;
+}
+
 /* Prévia do e-mail de prioridade */
 .dlg-email {
   width: min(680px, calc(100vw - 32px));
