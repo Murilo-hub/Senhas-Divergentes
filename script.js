@@ -318,7 +318,7 @@ function feriados(a){ // conjunto 'dd/mm' dos feriados do ano a
   for(const x of F.extras || []){ const [d, m, y] = String(x).split('/'); if(!y || +y === a) s.add(d.padStart(2, '0') + '/' + m.padStart(2, '0')); }
   FERIADOS_ANO.set(a, s); return s;
 }
-const ehDiaUtil = d => { const w = d.getDay(); return w >= 1 && w <= 5 && !feriados(d.getFullYear()).has(chaveDia(d)); };
+const ehDiaUtil = d => { if(!(d instanceof Date) || isNaN(d)) return false; const w = d.getDay(); return w >= 1 && w <= 5 && !feriados(d.getFullYear()).has(chaveDia(d)); };
 function minutosUteis(ini, fim){ // minutos entre ini e fim que caem no expediente (08h–18h) de dias úteis
   if(!ini || !fim || fim <= ini) return 0;
   const E = CONFIG.EXPEDIENTE; let total = 0;
@@ -330,6 +330,7 @@ function minutosUteis(ini, fim){ // minutos entre ini e fim que caem no expedien
 }
 const FAIXAS = { dentro: 'Dentro do expediente', fim: 'Perto do fim do expediente', fora: 'Fora do expediente', naoUtil: 'Fim de semana ou feriado' };
 function faixaAbertura(t){ // em que faixa do expediente o chamado foi aberto
+  if(!(t instanceof Date) || isNaN(t)) return 'naoUtil';
   if(!ehDiaUtil(t)) return 'naoUtil';
   const E = CONFIG.EXPEDIENTE, h = t.getHours() + t.getMinutes() / 60;
   return h < E.ini || h >= E.fim ? 'fora' : h >= E.pertoDoFim ? 'fim' : 'dentro';
@@ -487,8 +488,11 @@ async function lerPlanilha(f, achar){ // linhas de um CSV, página HTML ou Excel
   return ler(wb.Sheets[wb.SheetNames[0]]);
 }
 async function carregarArquivo(f){
-  try{ await definirDados(montarRegistros(await lerPlanilha(f, acharCabecalho)), 'Arquivo: ' + f.name, true); }
-  catch(e){ $('aviso').textContent = 'Não foi possível ler a planilha. ' + e.message; }
+  let regs;
+  try{ regs = montarRegistros(await lerPlanilha(f, acharCabecalho)); }
+  catch(e){ $('aviso').textContent = 'Não foi possível ler a planilha. ' + e.message; return; }
+  try{ await definirDados(regs, 'Arquivo: ' + f.name, true); }
+  catch(e){ console.error(e); $('aviso').textContent = 'A planilha foi lida, mas houve um erro ao montar a tela: ' + e.message + '. Avise quem mantém o painel.'; }
 }
 
 /* ===== 2) FILTROS DO TOPO (período, turno e categoria) ===== */
@@ -1192,7 +1196,7 @@ function desenharDiasSemana(dv){ // comparação entre os dias da semana: total 
     + '<p class="vazio legenda-mini">Média = divergências daquele dia da semana ÷ quantas vezes ele aparece no período. Assim um período com mais segundas não distorce a comparação. Use o filtro "Dias da semana" do topo para olhar só alguns dias.</p>';
 }
 function desenharAbertura(dv){ // horário de abertura do chamado × tempo de resolução (corrido e útil)
-  const eleg = dv.filter(d => d.status === 'resolvida' && horas(d) != null), abertos = dv.filter(d => inicioTempo(d));
+  const eleg = dv.filter(d => d.status === 'resolvida' && inicioTempo(d) && horas(d) != null), abertos = dv.filter(d => inicioTempo(d)); // precisa do horário de início
   const ordemF = ['dentro', 'fim', 'fora', 'naoUtil'], por = Object.fromEntries(ordemF.map(f => [f, []]));
   for(const d of eleg) por[faixaAbertura(inicioTempo(d))].push(d);
   const media = (l, fn) => l.length ? l.reduce((a, d) => a + fn(d), 0) / l.length : null;
