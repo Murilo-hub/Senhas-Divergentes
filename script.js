@@ -28,7 +28,14 @@ const CONFIG = {
     { codigo: '956', nome: 'Anhanguera' },
     { codigo: '915', nome: 'Cajamar' }
   ],
-  STATUS_DIVERGENTE: ['divergente'], // só entram as senhas com um destes textos na coluna STATUS
+  STATUS_DIVERGENTE: ['divergente'], // STATUS de NF ainda em divergência (em aberto)
+  // Desfecho pelo STATUS da planilha (o texto contém…; sem acento e sem maiúsculas). Vale o primeiro que casar.
+  // A NF entra no painel se TEVE divergência (veja montarRegistros), qualquer que seja o STATUS: o STATUS só diz como terminou.
+  STATUS_DESFECHO: [
+    ['divergen', ''],           // ainda em divergência: em aberto
+    ['recus',    'recusa'],     // recusada: total ou parcial pela coluna TIPO RECUSA
+    ['finaliz',  'resolvida'], ['liberad', 'resolvida'], ['conclu', 'resolvida'], ['encerr', 'resolvida'], ['recebid', 'resolvida']
+  ],
   SEM_DIVERGENCIA: ['sem divergencia','ok'], // se a planilha não tiver STATUS: textos de "DIVERGÊNCIA DOS PEDIDOS" que contam como sem divergência
   CHAVE_RESOLUCOES: 'painel-senhas-resolucoes', // nome do espaço onde o navegador guarda as resoluções marcadas
   CHAVE_CATEGORIAS: 'painel-senhas-categorias', // nome do espaço onde o navegador guarda as categorias escolhidas
@@ -151,7 +158,17 @@ const CONFIG = {
     categoria:   ['categoria','categoria do produto'],
     resolucao:   ['data resolucao','data de resolucao','resolucao','data solucao'],
     // chegada do veículo (para o "tempo de espera no pátio" do e-mail de prioridade)
-    chegada:     ['chegada','data hora chegada','data chegada','hora chegada','chegada veiculo','entrada','data entrada','entrada patio','portaria','data portaria','entrada portaria']
+    chegada:     ['data hora cheg','chegada','data hora chegada','data chegada','hora chegada','chegada veiculo','entrada','data entrada','entrada patio','portaria','data portaria','entrada portaria'],
+    liberacao:   ['hora liberacao','data hora liberacao','liberacao'],   // saída do veículo (fim do tempo de pátio)
+    // tempo em divergência calculado pelo próprio Continuum (ex.: 06:38:46): mostra que a NF teve divergência mesmo depois de encerrada
+    tempoDivCom: ['tempo div com','tempo divergencia comercial'],
+    tempoDivTri: ['tempo div trib','tempo divergencia tributaria'],
+    // desfecho das recusas
+    tipoRecusa:    ['tipo recusa','tipo de recusa'],      // TOTAL ou PARCIAL
+    setorRecusa:   ['setor recusa','setor da recusa'],
+    motivoRecusa:  ['motivo recusa','motivo da recusa'],
+    detalheRecusa: ['detalhe recusa','detalhe da recusa'],
+    pedidos:       ['pedidos c5','pedidos nf','pedidos','pedido']
   },
   OBRIGATORIAS: ['senha','agenda','cd','fornecedor','divergencia'],
   // Arquivo de produtos (Excel ou CSV) da aba Categorias: liga o fornecedor (pelo nome ou CNPJ) a uma categoria.
@@ -207,9 +224,12 @@ function aplicar(d){
     : d.categoriaAuto ? { nivel: nivelConfianca(d.categoriaAuto.conf), pct: d.categoriaAuto.conf, det: d.categoriaAuto.det || '' } : null;
   d.chamado = d.chamadoManual || '';
   // Status: o escolhido na tela; FIM DIV da planilha encerra como Resolvida (a não ser que alguém tenha marcado recusa)
-  d.status = FINAIS.has(d.statusManual) ? d.statusManual : d.resolucaoArquivo || d.resolucaoManual ? 'resolvida' : (d.statusManual || (d.chamado ? 'chamado' : ''));
-  d.resolucao = FINAIS.has(d.status) ? (d.resolucaoManual || d.resolucaoArquivo || null) : null; // encerramento (resolvida ou recusada)
-  d.deArquivo = !!d.resolucaoArquivo;
+  // Status: o desfecho escolhido na tela > o desfecho da planilha (FINALIZADO, RECUSADO) > FIM DIV preenchido > a etapa escolhida na tela
+  d.status = FINAIS.has(d.statusManual) ? d.statusManual : FINAIS.has(d.statusArquivo) ? d.statusArquivo
+    : d.resolucaoArquivo || d.resolucaoManual ? 'resolvida' : (d.statusManual || (d.chamado ? 'chamado' : ''));
+  d.encerrada = FINAIS.has(d.status); // resolvida ou recusada (mesmo sem a data de encerramento)
+  d.resolucao = d.encerrada ? (d.resolucaoManual || d.resolucaoArquivo || null) : null; // data do encerramento, quando se sabe
+  d.deArquivo = !!d.resolucaoArquivo || FINAIS.has(d.statusArquivo);
   d.motivo = motivoDe(d.descricao);
   d.cdCod = codigoDoCD(d.cd);
   return d;
@@ -223,7 +243,7 @@ const inicioPrazo = d => d.inicio || d.chamadoEm || d.agenda; // de quando o pra
 const minutos = m => m < 60 ? Math.round(m) + ' min' : hh(m / 60);
 const NIVEL_ORDEM = { recusar: 0, vencido: 1, avaliar: 2, atencao: 3, aguardando: 4, ok: 5, '': 6, fim: 7 };
 function prazo(d, agora = new Date()){ // em que pé está o prazo da NF: nível (cor) e texto
-  if(d.resolucao || FINAIS.has(d.status)) return { nivel: 'fim', texto: '' };
+  if(d.encerrada) return { nivel: 'fim', texto: '' };
   if(d.status === 'prioridade'){
     const t0 = d.prioridadeEm || agora, dec = (agora - t0) / 6e4, falta = CONFIG.PRAZO_RECUSA_MIN - dec;
     if(falta <= 0) return { nivel: 'recusar', texto: 'Recusar NF', det: 'prioridade pedida há ' + minutos(dec) };
@@ -245,9 +265,10 @@ function definirStatus(d, s){ // muda o status e guarda os horários de cada eta
   gravarSalvo(sv, CONFIG.CHAVE_STATUS); gravarSalvo(res);
 }
 function seletorStatus(d){
-  const ops = d.deArquivo && !FINAIS.has(d.statusManual) ? ['resolvida', 'recusa_total', 'recusa_parcial'] : Object.keys(STATUS);
+  const ops = d.deArquivo && !FINAIS.has(d.statusManual) ? ['resolvida', 'recusa_total', 'recusa_parcial'] : Object.keys(STATUS); // encerrada pela planilha: só muda entre os desfechos
   if(!ops.includes(d.status)) ops.unshift(d.status);
   const tit = (d.status === 'prioridade' && d.prioridadeEm ? 'Prioridade pedida em ' + dataHoraBR(d.prioridadeEm) : d.resolucao ? STATUS[d.status] + ' em ' + dataHoraBR(d.resolucao) : 'Status do chamado')
+    + (d.motivoRecusa || d.detalheRecusa ? '\nRecusa: ' + [d.tipoRecusa, d.setorRecusa, d.motivoRecusa, d.detalheRecusa].filter(Boolean).join(' · ') : '')
     + (d.alteradoPor ? '\nÚltima alteração: ' + d.alteradoPor + (d.alteradoEm ? ', ' + dataHoraBR(d.alteradoEm) : '') : '');
   return `<select class="sel-status st-${d.status || 'sem'}" data-status="${esc(d.id)}" aria-label="Status da NF ${esc(d.nf)}" title="${esc(tit)}">`
     + ops.map(v => `<option value="${v}"${v === d.status ? ' selected' : ''}>${STATUS[v]}</option>`).join('') + '</select>';
@@ -263,11 +284,19 @@ const inicioDe = d => d.inicio || d.agenda; // usado só para mostrar "aberta h�
 // Início para as MÉDIAS de tempo: INI DIV da planilha; sem ele, a hora em que o status virou "Chamado aberto" no painel.
 // Sem nenhum dos dois, a NF fica fora das médias (a agenda pode ser horas antes do chamado e inflaria o tempo).
 const inicioTempo = d => d.inicio || d.chamadoEm || null;
-const horas = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? (d.resolucao - i) / 36e5 : null; }; // tempo corrido até encerrar, em horas
+// Tempo corrido até encerrar, em horas: pelos horários (início -> encerramento); sem eles, numa NF já encerrada,
+// usa o TEMPO DIV COM/TRIB que o próprio Continuum mediu. O tempo útil precisa dos horários (sem eles, fica fora).
+const horas = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? (d.resolucao - i) / 36e5 : d.encerrada && d.tempoDivContinuum ? d.tempoDivContinuum : null; };
 const horasUteis = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? minutosUteis(i, d.resolucao) / 60 : null; }; // só dentro do expediente
 let METRICA = (() => { try{ return localStorage.getItem('painel-senhas-metrica') === 'util' ? 'util' : 'corrido'; } catch(e){ return 'corrido'; } })();
 const tempoDe = d => METRICA === 'util' ? horasUteis(d) : horas(d); // tempo usado nas médias, conforme a escolha "Corrido / Útil"
 const NOME_METRICA = { corrido: 'tempo corrido', util: 'tempo útil (expediente)' };
+function resumoTempo(lista){ // tempo POR CHAMADO dos resolvidos: média corrida, média útil, menor e maior (corrido) e quantos ficaram de fora
+  const c = [], u = []; let semInicio = 0;
+  for(const d of lista){ if(d.status !== 'resolvida') continue; const t = horas(d); if(t == null){ semInicio++; continue; } c.push(t); const x = horasUteis(d); if(x != null) u.push(x); }
+  const med = v => v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  return { n: c.length, nUtil: u.length, corrido: med(c), util: med(u), min: c.length ? Math.min(...c) : null, max: c.length ? Math.max(...c) : null, semInicio };
+}
 function mediaTempo(lista){ // média só dos chamados RESOLVIDOS com início registrado; informa quantos ficaram de fora
   let soma = 0, n = 0, semInicio = 0;
   for(const d of lista){ if(d.status !== 'resolvida') continue; const t = tempoDe(d); if(t == null){ semInicio++; continue; } soma += t; n++; }
@@ -364,47 +393,61 @@ function acharCabecalho(rows){ // procura a linha que tem todas as colunas obrig
   }
   return null;
 }
+function duracaoHoras(v){ // "06:38:46", número do Excel (fração de dia) ou hora do Excel (Date de 1899) -> horas; vazio/zero -> 0
+  if(v === '' || v == null) return 0;
+  if(typeof v === 'number') return v > 0 ? v * 24 : 0;
+  if(v instanceof Date){ if(isNaN(v)) return 0; const h = (v - new Date(1899, 11, 30)) / 36e5; return h > 0 && h < 24 * 365 ? h : v.getHours() + v.getMinutes() / 60 + v.getSeconds() / 3600; }
+  const m = String(v).trim().match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/); return m ? +m[1] + m[2] / 60 + (+m[3] || 0) / 3600 : 0;
+}
+function desfechoDoStatus(st, tipoRecusa){ // STATUS da planilha -> '' (em aberto/indefinido), 'resolvida', 'recusa_total' ou 'recusa_parcial'
+  const s = norm(st); if(!s) return '';
+  for(const [trecho, desfecho] of CONFIG.STATUS_DESFECHO) if(s.includes(norm(trecho)))
+    return desfecho === 'recusa' ? (/parc/.test(norm(tipoRecusa)) || /parc/.test(s) ? 'recusa_parcial' : 'recusa_total') : desfecho;
+  return '';
+}
 function montarRegistros(rows){ // converte linhas da planilha em objetos padronizados
   const c = acharCabecalho(rows);
   if(!c) throw new Error('Não encontrei o cabeçalho com as colunas Senha, DATA/HORA AGENDA, CD, FORNECEDOR e DIVERGÊNCIA DOS PEDIDOS. Confira os nomes ou ajuste COLUNAS no código.');
   const idx = c.idx, reTrib = new RegExp(CONFIG.REGEX_TRIBUTARIA);
   TEM_RESOLUCAO = idx.resolucao >= 0;
   const sem = CONFIG.SEM_DIVERGENCIA.map(norm), stDiv = CONFIG.STATUS_DIVERGENTE.map(norm), cdsVistos = new Set();
-  const temStatus = idx.status >= 0;
-  const validas = rows.slice(c.linha + 1).filter(r => {
-    if(String(r[idx.senha] ?? '').trim() === '') return false;   // linha sem senha (rodapé, total) é ignorada
-    if(temStatus){ if(!stDiv.includes(norm(r[idx.status]))) return false; } // com STATUS: só as senhas "Divergente"
-    else { const dv = String(r[idx.divergencia] ?? '').trim(); if(!dv || sem.includes(norm(dv))) return false; } // sem STATUS: usa o texto da divergência
-    cdsVistos.add(String(r[idx.cd] ?? '').trim());
-    return !!codigoDoCD(r[idx.cd]); // só os CDs configurados
-  });
-  // Linhas do CD que NÃO estão divergentes hoje: servem só para atualizar senhas que já estão no histórico (ex.: virou FINALIZADO com FIM DIV)
-  const outras = temStatus ? rows.slice(c.linha + 1).filter(r => String(r[idx.senha] ?? '').trim() && !stDiv.includes(norm(r[idx.status]))
-    && codigoDoCD(r[idx.cd])) : [];
   DATAS_INVALIDAS = 0;
-  const lista = unirRepetidas(validas.map(r => converter(r)));
-  lista.outras = outras.map(r => converter(r)); lista.datasInvalidas = DATAS_INVALIDAS;
-  lista.semDivergentes = !validas.length && ('Nenhuma senha ' + (temStatus ? 'com STATUS "Divergente"' : 'divergente') + ' dos CDs ' + nomesCDs()
-    + ' nesta planilha. CDs com divergência: ' + ([...cdsVistos].filter(Boolean).join(', ') || 'nenhum') + '.');
+  // Todas as linhas com senha dos CDs configurados; depois, separa as que TIVERAM divergência (abertas ou já encerradas)
+  const linhas = rows.slice(c.linha + 1).filter(r => { if(String(r[idx.senha] ?? '').trim() === '') return false; // linha sem senha (rodapé, total) é ignorada
+    cdsVistos.add(String(r[idx.cd] ?? '').trim()); return !!codigoDoCD(r[idx.cd]); }).map(converter);
+  const validas = linhas.filter(x => x.teveDivergencia), outras = linhas.filter(x => !x.teveDivergencia);
+  const lista = unirRepetidas(validas);
+  lista.outras = outras; lista.datasInvalidas = DATAS_INVALIDAS;
+  lista.semDivergentes = !validas.length && ('Nenhuma senha com divergência (aberta ou já encerrada) dos CDs ' + nomesCDs()
+    + ' nesta planilha. CDs na planilha: ' + ([...cdsVistos].filter(Boolean).join(', ') || 'nenhum') + '.');
   return lista;
   function converter(r){
     const g = k => idx[k] < 0 ? '' : (r[idx[k]] ?? '');
-    const ag = paraData(g('agenda')), div = String(g('divergencia')).trim();
+    const ag = paraData(g('agenda')), div = String(g('divergencia')).trim(), divValida = !!div && !sem.includes(norm(div));
     const ic = paraData(g('iniCom')), fc = paraData(g('fimCom')), it = paraData(g('iniTri')), ft = paraData(g('fimTri'));
-    const temCom = !!(ic || fc), temTri = !!(it || ft);
-    // Tipo: 1º pelo texto de DIVERGÊNCIA DOS PEDIDOS; vazio, pelas colunas INI/FIM DIV preenchidas.
-    // Se as duas estiverem preenchidas, vale a que ainda está aberta (sem FIM); empate fica tributária.
-    const tipo = div ? (reTrib.test(norm(div)) ? 'tri' : 'com')
+    const tCom = duracaoHoras(g('tempoDivCom')), tTri = duracaoHoras(g('tempoDivTri'));
+    const temCom = !!(ic || fc || tCom), temTri = !!(it || ft || tTri);
+    // Tipo: 1º pelo texto de DIVERGÊNCIA DOS PEDIDOS; vazio, pelas colunas de horário/tempo de divergência (INI/FIM/TEMPO DIV).
+    // Se os dois tipos tiverem registro, vale o que ainda está aberto (sem FIM); empate fica tributária.
+    const tipo = divValida ? (reTrib.test(norm(div)) ? 'tri' : 'com')
       : temCom && temTri ? (fc && !ft ? 'tri' : ft && !fc ? 'com' : 'tri')
       : temTri ? 'tri' : temCom ? 'com' : 'nd';
-    const inicio = (tipo === 'tri' ? it : tipo === 'com' ? ic : null) || it || ic; // início da tratativa (sem ele, conta da agenda)
-    const re = paraData(g('resolucao')) || (tipo === 'tri' ? ft : tipo === 'com' ? fc : null); // resolução: coluna própria ou FIM DIV do tipo
+    const inicio = (tipo === 'tri' ? it : tipo === 'com' ? ic : null) || it || ic; // início da tratativa
+    const re = paraData(g('resolucao')) || (tipo === 'tri' ? ft : tipo === 'com' ? fc : null) || ft || fc; // resolução: coluna própria ou FIM DIV
+    const st = String(g('status')).trim(), tipoRecusa = String(g('tipoRecusa')).trim();
+    // A NF TEVE divergência se: STATUS "Divergente", horário de INI/FIM DIV, TEMPO DIV maior que zero ou texto em DIVERGÊNCIA DOS PEDIDOS.
+    // Não depende do STATUS atual: uma NF que já foi finalizada ou recusada continua no painel (o STATUS só diz o desfecho).
+    const teveDivergencia = stDiv.includes(norm(st)) || !!(ic || fc || it || ft) || tCom > 0 || tTri > 0 || divValida;
     const senha = String(g('senha')).trim(), nfTexto = String(g('nf')).replace(/\s+/g, ' ').trim(); // texto inteiro da célula (ex.: "1602192 a 195")
     const nfNum = (nfTexto.match(/\d+/) || [''])[0].replace(/^0+/, ''); // 1º número: só para a identificação (mantém o que já foi salvo)
-    return aplicar({ id: senha + '|' + nfNum, senha, nf: nfTexto, cd: String(g('cd')).trim() || '(sem CD)', status: String(g('status')).trim(),
+    const txt = k => String(g(k) ?? '').replace(/\s+/g, ' ').trim();
+    return aplicar({ id: senha + '|' + nfNum, senha, nf: nfTexto, cd: String(g('cd')).trim() || '(sem CD)', status: st, statusPlanilha: st,
+      statusArquivo: desfechoDoStatus(st, tipoRecusa), // desfecho que a planilha informa (vazio = em aberto ou não informado)
       fornecedor: String(g('fornecedor')).trim() || '(sem fornecedor)', cnpj: String(g('cnpj')).replace(/\D/g, ''), categoriaArquivo: String(g('categoria')).trim(),
-      tipoArquivo: tipo, tipoPorColuna: !div && tipo !== 'nd', // tipoArquivo: o que a planilha disse ('nd' = nada)
-      agenda: ag, inicio, resolucaoArquivo: re, descricao: div, chegada: paraData(g('chegada')) });
+      tipoArquivo: tipo, tipoPorColuna: !divValida && tipo !== 'nd', // tipoArquivo: o que a planilha disse ('nd' = nada)
+      agenda: ag, inicio, resolucaoArquivo: re, descricao: divValida ? div : '', chegada: paraData(g('chegada')), liberacao: paraData(g('liberacao')),
+      tempoDivContinuum: tCom + tTri || null, tipoRecusa, setorRecusa: txt('setorRecusa'), motivoRecusa: txt('motivoRecusa'), detalheRecusa: txt('detalheRecusa'),
+      pedidos: txt('pedidos'), teveDivergencia });
   }
 }
 function unirRepetidas(lista){ // mesma senha e NF em mais de uma linha: vira um registro só (o campo vazio é completado pela outra linha)
@@ -412,7 +455,8 @@ function unirRepetidas(lista){ // mesma senha e NF em mais de uma linha: vira um
   for(const r of lista){ const h = por.get(r.id);
     if(!h){ por.set(r.id, r); continue; }
     unidas++;
-    for(const k of ['agenda', 'inicio', 'resolucaoArquivo', 'chegada', 'descricao', 'categoriaArquivo', 'cnpj', 'status']) if((h[k] == null || h[k] === '') && r[k] != null && r[k] !== '') h[k] = r[k];
+    for(const k of ['agenda', 'inicio', 'resolucaoArquivo', 'chegada', 'liberacao', 'descricao', 'categoriaArquivo', 'cnpj', 'status', 'statusArquivo', 'tempoDivContinuum',
+      'tipoRecusa', 'setorRecusa', 'motivoRecusa', 'detalheRecusa', 'pedidos', 'statusPlanilha']) if((h[k] == null || h[k] === '') && r[k] != null && r[k] !== '') h[k] = r[k];
     if(h.tipoArquivo === 'nd' && r.tipoArquivo !== 'nd'){ h.tipoArquivo = r.tipoArquivo; h.tipoPorColuna = r.tipoPorColuna; } }
   const res = [...por.values()].map(aplicar); res.unidas = unidas; return res;
 }
@@ -466,7 +510,7 @@ function lerFiltros(){ // lê os campos do topo e calcula o intervalo de datas (
 }
 const filtroAtivo = () => !!(FILTRO.de || FILTRO.ate || FILTRO.turno !== '' || FILTRO.cat || FILTRO.sit || FILTRO.forn || FILTRO.dias.size);
 const SITUACOES = { // filtro "Situação": o que entra em cada opção
-  abertas: d => !d.resolucao, fora: d => FORA_DO_PRAZO.has(prazoC(d).nivel), pedir: d => prazoC(d).nivel === 'vencido',
+  abertas: d => !d.encerrada, encerradas: d => d.encerrada, fora: d => FORA_DO_PRAZO.has(prazoC(d).nivel), pedir: d => prazoC(d).nivel === 'vencido',
   recusar: d => ['avaliar', 'recusar'].includes(prazoC(d).nivel), conferir: d => d.confianca?.nivel === 'baixa', sem: d => !d.status, chamado: d => d.status === 'chamado', prioridade: d => d.status === 'prioridade',
   resolvida: d => d.status === 'resolvida', recusa: recusada, recusa_total: d => d.status === 'recusa_total', recusa_parcial: d => d.status === 'recusa_parcial' };
 function noTurno(data, t){ const h = data.getHours(); return t.ini < t.fim ? h >= t.ini && h < t.fim : h >= t.ini || h < t.fim; }
@@ -738,9 +782,10 @@ const BANCO = { ok: false, erro: '', sessao: null, timer: null, sincronizado: nu
   ult: { registros: '', regras: '', produtos: '', configuracoes: '' } }; // ult: hora (do servidor) da alteração mais recente já recebida de cada tabela
 const CHAVE_SESSAO = 'painel-senhas-sessao';
 const PENDENTES = new Set(), REGRAS_PENDENTES = new Set(); // senhas e regras alteradas aqui que ainda não foram gravadas no banco
-const CAMPOS_ARQUIVO = ['senha','nf','cd','status','fornecedor','cnpj','categoriaArquivo','tipoArquivo','tipoPorColuna','agenda','inicio','resolucaoArquivo','descricao','chegada'];
+const CAMPOS_ARQUIVO = ['senha','nf','cd','status','statusPlanilha','statusArquivo','fornecedor','cnpj','categoriaArquivo','tipoArquivo','tipoPorColuna','agenda','inicio','resolucaoArquivo','descricao',
+  'chegada','liberacao','tempoDivContinuum','tipoRecusa','setorRecusa','motivoRecusa','detalheRecusa','pedidos'];
 const CAMPOS_MANUAIS = ['tipoManual','categoriaManual','resolucaoManual','chamadoManual','statusManual','chamadoEm','prioridadeEm'];
-const CAMPOS_DATA = ['agenda','inicio','resolucaoArquivo','resolucaoManual','chamadoEm','prioridadeEm','primeiraVez','ultimaVez','chegada'];
+const CAMPOS_DATA = ['agenda','inicio','resolucaoArquivo','resolucaoManual','chamadoEm','prioridadeEm','primeiraVez','ultimaVez','chegada','liberacao'];
 // Guarda dados maiores no navegador (ex.: o arquivo de produtos)
 function idb(modo, fn){ return new Promise((ok, erro) => { const r = indexedDB.open('painel-senhas', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onerror = () => erro(r.error);
@@ -778,6 +823,7 @@ function juntarBase(regs, outras){ // junta a base carregada ao histórico; devo
     h.ultimaVez = agora; marcar(h); aplicar(h); regs[i] = h; atualizadas++; });
   for(const o of outras || []){ const h = HIST.get(o.id); if(!h) continue; // senha do histórico que hoje não está mais divergente
     h.status = o.status;
+    if(FINAIS.has(o.statusArquivo) && !FINAIS.has(h.statusArquivo)){ h.statusArquivo = o.statusArquivo; for(const k of ['tipoRecusa', 'setorRecusa', 'motivoRecusa', 'detalheRecusa', 'liberacao']) if(o[k]) h[k] = o[k]; }
     if(o.resolucaoArquivo && !h.resolucaoArquivo){ h.resolucaoArquivo = o.resolucaoArquivo; h.inicio = h.inicio || o.inicio; }
     if(h.tipoArquivo === 'nd' && o.tipoArquivo !== 'nd'){ h.tipoArquivo = o.tipoArquivo; h.tipoPorColuna = o.tipoPorColuna; h.inicio = h.inicio || o.inicio; }
     h.ultimaVez = agora; marcar(h); aplicar(h); atualizadas++; }
@@ -967,7 +1013,7 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
   if(!bancoConfigurado()){ estado = 'off'; rotulo = 'Banco não configurado';
     corpo = '<p>Preencha <code>SUPABASE</code> (url e chave) no <code>CONFIG</code> do <code>script.js</code> para guardar o histórico e compartilhar com o time.</p>'; }
   else if(BANCO.ok){
-    const n = HIST.size, ab = [...HIST.values()].filter(d => !d.resolucao).length, pend = PENDENTES.size + REGRAS_PENDENTES.size;
+    const n = HIST.size, ab = [...HIST.values()].filter(d => !d.encerrada).length, pend = PENDENTES.size + REGRAS_PENDENTES.size;
     estado = 'on'; rotulo = 'Banco conectado';
     corpo = `<p><b>${esc(BANCO.sessao?.email || '')}</b><br>${n} ${n === 1 ? 'senha' : 'senhas'} no histórico, ${ab} em aberto.`
       + `<br><span class="vazio">${pend ? pend + ' alteração(ões) aguardando envio' : BANCO.sincronizado ? 'Sincronizado às ' + BANCO.sincronizado.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span></p>`
@@ -995,7 +1041,7 @@ function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
     <div class="tr"><div class="fl ${cls}" style="width:${max ? valor / max * 100 : 0}%"></div></div>${extra || ''}</div>`;
 }
 function desenharPainel(){
-  const dv = visiveis(), abertas = dv.filter(d => !d.resolucao).length, m = mediaTempo(dv);
+  const dv = visiveis(), abertas = dv.filter(d => !d.encerrada).length, m = mediaTempo(dv), resolv = dv.filter(d => d.status === 'resolvida').length;
   const fora = dv.filter(d => FORA_DO_PRAZO.has(prazoC(d).nivel)).length, rec = dv.filter(recusada).length, conferir = dv.filter(SITUACOES.conferir).length;
   const temCat = dv.some(d => d.categoria !== SEM_CATEGORIA);
   $('estadoVazio').classList.toggle('hidden', todas().length > 0);
@@ -1003,14 +1049,13 @@ function desenharPainel(){
     : conferir ? `<b>${conferir}</b> ${conferir === 1 ? 'NF está' : 'NFs estão'} com a categoria sugerida em <b>confiança baixa</b>: os números por categoria podem ter erro. <button type="button" class="link" data-sit="conferir">Conferir agora</button>` : '';
   // Indicadores: os que filtram ficam marcados enquanto o filtro deles estiver valendo (clicar de novo tira o filtro)
   const kpis = [
-    { v: dv.length, t: 'NFs divergentes', cor: 'pri' },
+    { v: dv.length, t: 'NFs com divergência', cor: 'pri', sub: `${abertas} em aberto · ${dv.length - abertas} encerradas (resolvidas ou recusadas)` },
     { v: dv.filter(d => d.tipo === 'com').length, t: 'comerciais', cor: 'com' },
     { v: dv.filter(d => d.tipo === 'tri').length, t: 'tributárias', cor: 'tri' },
     { v: abertas, t: 'em aberto', cor: 'mu', sit: 'abertas' },
+    { v: resolv, t: 'resolvidas', cor: 'ok', sit: 'resolvida' },
     { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
     { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
-    { v: m.media != null ? hh(m.media) : '–', t: 'tempo médio de resolução', cor: 'ok',
-      sub: `${NOME_METRICA[METRICA]} · média de ${m.n} ${m.n === 1 ? 'chamado' : 'chamados'}` + (m.semInicio ? ` · ${m.semInicio} sem início, fora da média` : '') },
     { v: conferir, t: 'categoria a conferir', cor: 'tri', sit: 'conferir', so: conferir > 0 },
     { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];
   $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { const sel = k.sit && FILTRO.sit === k.sit;
@@ -1034,29 +1079,45 @@ function topFornecedores(tipo, ordem){ // fornecedores: quantidade de divergênc
   for(const d of base){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
   const l = [...por].map(([nome, l]) => ({ nome, total: l.length, com: l.filter(x => x.tipo === 'com').length,
     tri: l.filter(x => x.tipo === 'tri').length, nd: l.filter(x => x.tipo === 'nd').length, rec: l.filter(recusada).length,
-    tempo: mediaTempo(l), cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }));
-  return (ordem === 'tempo' ? l.filter(x => x.tempo.media != null).sort((a, b) => b.tempo.media - a.tempo.media || b.total - a.total) : l.sort((a,b) => b.total - a.total)).slice(0, CONFIG.TOP_N);
+    rt: resumoTempo(l), cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }));
+  return (ordem === 'tempo' ? l.filter(x => x.rt.n).sort((a, b) => b.rt.corrido - a.rt.corrido || b.total - a.total) : l.sort((a,b) => b.total - a.total)).slice(0, CONFIG.TOP_N);
 }
-function desenharTopFornecedores(dv, temCat){
+const tempoTxt = (r, curto) => r.n ? `${hh(r.corrido)} corrido · ${r.util != null ? hh(r.util) : '–'} útil` + (curto ? '' : ` <small>(${r.n} ${r.n === 1 ? 'resolvido' : 'resolvidos'})</small>`) : '–';
+function desenharTopFornecedores(dv, temCat){ // "Fornecedores e tempo de resolução": resumo do tempo por chamado + ranking dos fornecedores
+  // Filtros do quadro: são os mesmos do topo da página (mudar aqui muda lá, e vice-versa)
+  const fs = $('tfForn'), fc = $('tfCat'), nomes = [...new Set(todas().filter(passaFiltroSemFornecedor).map(d => d.fornecedor))].sort();
+  fs.innerHTML = '<option value="">Todos os fornecedores</option>' + nomes.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  const atual = nomes.find(n => norm(n) === FILTRO.forn); if(FILTRO.forn && !atual) fs.insertAdjacentHTML('beforeend', `<option value="${esc($('fForn').value)}">${esc($('fForn').value)} (texto)</option>`);
+  fs.value = FILTRO.forn ? (atual || $('fForn').value) : ''; fc.innerHTML = $('fCat').innerHTML; fc.value = $('fCat').value;
+  fs.closest('.campo').classList.toggle('ativo', !!FILTRO.forn); fc.closest('.campo').classList.toggle('ativo', !!FILTRO.cat);
+  // Resumo do tempo por chamado (todos os fornecedores do filtro)
+  const r = resumoTempo(dv);
+  $('tfResumo').innerHTML = !r.n ? `<p class="vazio">Nenhum chamado resolvido com horário de início neste filtro${r.semInicio ? ` (${r.semInicio} sem horário de início)` : ''}.</p>`
+    : `<div class="tf-card principal"><span>Tempo médio por chamado</span><b>${hh(r.corrido)}</b><small>tempo corrido (da abertura à resolução)</small></div>`
+    + `<div class="tf-card"><span>Tempo útil por chamado</span><b>${r.util != null ? hh(r.util) : '–'}</b><small>só dentro do expediente (08h–18h, seg. a sex.)</small></div>`
+    + `<div class="tf-card"><span>Menor / maior</span><b>${hh(r.min)} <i>/</i> ${hh(r.max)}</b><small>tempo corrido de um chamado</small></div>`
+    + `<div class="tf-card"><span>Chamados na conta</span><b>${r.n}</b><small>resolvidos${r.semInicio ? ` · ${r.semInicio} sem horário de início, fora` : ''}</small></div>`;
+  // Ranking dos fornecedores
   const tipo = $('filtroTipo').value, ordem = $('fornOrdem').value, f = topFornecedores(tipo, ordem);
-  const maxF = Math.max(0, ...f.map(x => x.total)), maxT = Math.max(0, ...f.map(x => x.tempo.media || 0));
+  const maxF = Math.max(0, ...f.map(x => x.total)), maxT = Math.max(0, ...f.map(x => x.rt.corrido || 0));
   $('pForn').innerHTML = f.length ? f.map(x => {
     const chips = !temCat ? '' : '<div class="chips">' + x.cats.map(([c,n]) => `<span class="chip">${esc(c)} (${n})</span>`).join('') + '</div>';
-    const barra = ordem === 'tempo' ? `<div class="tr"><div class="fl tempo" style="width:${x.tempo.media / maxT * 100}%"></div></div>`
+    const barra = ordem === 'tempo' ? `<div class="tr"><div class="fl tempo" style="width:${x.rt.corrido / maxT * 100}%"></div></div>`
       : tipo === 'todos' ? `<div class="tr" style="display:flex;width:${x.total / maxF * 100}%">` + [['com', x.com], ['tri', x.tri], ['nd', x.nd]]
           .filter(([, n]) => n).map(([c, n]) => `<div class="fl ${c}" style="width:${n / x.total * 100}%;border-radius:0"></div>`).join('') + '</div>'
       : `<div class="tr"><div class="fl ${tipo}" style="width:${x.total / maxF * 100}%"></div></div>`;
     const partes = '<span class="por-tipo">' + (tipo !== 'todos' ? [] : [['com', x.com, 'com.'], ['tri', x.tri, 'trib.'], ['nd', x.nd, 'sem tipo']]).concat([['rec', x.rec, x.rec === 1 ? 'recusa' : 'recusas']])
       .filter(([, n]) => n).map(([c, n, t]) => `<i class="${c}">${n} ${t}</i>`).join('') + '</span>';
-    const tempo = x.tempo.media != null ? `<span class="t-medio" title="${esc(NOME_METRICA[METRICA])}: média de ${x.tempo.n} ${x.tempo.n === 1 ? 'chamado resolvido' : 'chamados resolvidos'}">⏱ ${hh(x.tempo.media)} <small>(${x.tempo.n})</small></span>` : '<span class="t-medio vazio">⏱ –</span>';
-    const principal = ordem === 'tempo' ? `${tempo}<b>${x.total}</b>` : `${tempo}<b>${x.total}</b>`;
-    return `<div class="row forn-row${norm(x.nome) === FILTRO.forn ? ' sel' : ''}"><div class="top"><button type="button" class="link nome-forn" data-forn="${esc(x.nome)}" title="Ver só este fornecedor">${esc(x.nome)}</button><span class="dir">${partes}${principal}</span></div>${barra}${chips}</div>`;
+    const tempo = `<div class="t-linha${x.rt.n ? '' : ' vazio'}" title="${x.rt.n ? `Menor ${hh(x.rt.min)} · maior ${hh(x.rt.max)}` : 'Nenhum chamado resolvido com horário de início'}">⏱ Por chamado: ${x.rt.n ? tempoTxt(x.rt) : 'sem chamado resolvido com horário'}</div>`;
+    return `<div class="row forn-row${norm(x.nome) === FILTRO.forn ? ' sel' : ''}"><div class="top"><button type="button" class="link nome-forn" data-forn="${esc(x.nome)}" title="Ver só este fornecedor">${esc(x.nome)}</button>`
+      + `<span class="dir">${partes}<b title="Divergências">${x.total}</b></span></div>${barra}${tempo}${chips}</div>`;
   }).join('') : '<p class="vazio">' + (ordem === 'tempo' ? 'Nenhum fornecedor com chamado resolvido e horário de início neste filtro.' : 'Sem dados para este filtro.') + '</p>';
   const datas = dv.map(d => d.agenda).filter(Boolean).sort((a, b) => a - b);
   const escopo = (VISAO === 'hist' && BANCO.ok ? '<b>Histórico completo</b>' : '<b>Base carregada</b>') + (FILTRO.cd ? ' · CD ' + esc(nomeDoCD(FILTRO.cd)) : ' · todos os CDs') + (filtroAtivo() ? ' (com filtros)' : '') + `: ${dv.length} ${dv.length === 1 ? 'senha' : 'senhas'}`
     + (datas.length ? (dataBR(datas[0]) === dataBR(datas.at(-1)) ? ' de ' + dataBR(datas[0]) : ` de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))}`) : '') + '.';
-  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo} ⏱ = ${NOME_METRICA[METRICA]} médio (chamados resolvidos). Clique no nome para ver só o fornecedor.</p>`);
+  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo} O número à direita é a quantidade de divergências; "por chamado" é o tempo médio de cada chamado resolvido (corrido e útil). Clique no nome para ver só o fornecedor.</p>`);
 }
+function passaFiltroSemFornecedor(d){ const f = FILTRO.forn; FILTRO.forn = ''; try{ return passaFiltro(d); } finally{ FILTRO.forn = f; } } // para listar os fornecedores do filtro
 function mediana(v){ const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; }
 function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio de resolução (y)
   const por = new Map(); for(const d of dv){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
@@ -1217,7 +1278,7 @@ function montarEmail(d){ // destinatários, assunto e texto padrão do pedido de
   if(!E.adm) avisos.push('O e-mail da ADM não está configurado (EMAIL no CONFIG).');
   if(d.tipo === 'tri' && !E.admTributaria) avisos.push('O e-mail da ADM Tributária não está configurado (EMAIL no CONFIG).');
   if(!d.chamado) avisos.push('A NF está sem Nº do chamado: digite o número na Base detalhada antes de enviar.');
-  const ini = inicioPrazo(d), fimPatio = d.resolucao || agora;
+  const ini = inicioPrazo(d), fimPatio = d.liberacao || d.resolucao || agora; // pátio: da chegada até a liberação do veículo (ou agora)
   const tDiv = ini ? hh((agora - ini) / 36e5) + ` (desde ${dataHoraBR(ini)})` : 'não informado';
   const tPatio = d.chegada ? hh(Math.max(0, fimPatio - d.chegada) / 36e5) + ` (chegada às ${dataHoraBR(d.chegada)})` : 'não informado na planilha';
   if(!d.chegada) avisos.push('A planilha não trouxe a chegada do veículo: o tempo de pátio sai como "não informado".');
@@ -1237,7 +1298,7 @@ function abrirPreviaEmail(d){
   $('emStatus').textContent = d.status === 'prioridade' ? 'A NF já está como Prioridade solicitada.' : 'Ao abrir o e-mail, o status da NF muda para Prioridade solicitada.';
   $('emMsg').textContent = ''; $('dlgEmail').showModal();
 }
-function marcarPrioridade(d){ if(d.status !== 'prioridade' && !d.resolucao){ definirStatus(d, 'prioridade'); alterou(d); desenharBase(); } }
+function marcarPrioridade(d){ if(d.status !== 'prioridade' && !d.encerrada){ definirStatus(d, 'prioridade'); alterou(d); desenharBase(); } }
 function abrirOutlookWeb(){ // abre o Outlook na Web com tudo preenchido (a pessoa confere e clica em Enviar lá)
   const d = EMAIL_ATUAL; if(!d) return;
   const q = [['to', $('emPara').value], ['cc', $('emCc').value], ['subject', $('emAssunto').value], ['body', $('emCorpo').value]]
@@ -1275,12 +1336,14 @@ function exportarExcel(){
   let r; try{ r = linhasExportar(); } catch(e){ $('expMsg').textContent = e.message; return; }
   if(!r.lista.length){ $('expMsg').textContent = 'Nenhuma NF divergente com agenda entre essas datas.'; return; }
   const agora = new Date(), cab = ['Senha', 'NF', 'CD', 'Fornecedor', 'Tipo', 'Categoria', 'Divergência', 'Status', 'Nº Chamado', 'Agenda',
-    'Início da tratativa', 'Chamado aberto em', 'Prioridade pedida em', 'Encerrada em', 'Tempo até encerrar', 'Situação do prazo'];
+    'Início da tratativa', 'Chamado aberto em', 'Prioridade pedida em', 'Encerrada em', 'Tempo até encerrar', 'Situação do prazo',
+    'STATUS na planilha', 'Tipo da recusa', 'Setor da recusa', 'Motivo da recusa', 'Detalhe da recusa', 'Tempo em divergência (Continuum)'];
   const DATAS = [9, 10, 11, 12, 13]; // colunas com data e hora
   const linhas = r.lista.map(d => { const p = prazo(d, agora), h = horas(d);
     return [d.senha, d.nf, nomeDoCD(d.cdCod) || d.cd, d.fornecedor, NOME_TIPO[d.tipo], d.categoria === SEM_CATEGORIA ? '' : d.categoria, d.descricao || '',
       STATUS[d.status], d.chamado, d.agenda, inicioDe(d), d.chamadoEm, d.prioridadeEm, d.resolucao, h != null ? hh(h) : '',
-      p.nivel === 'fim' ? STATUS[d.status] : p.texto ? p.texto + ' (' + p.det + ')' : '']; });
+      p.nivel === 'fim' ? STATUS[d.status] : p.texto ? p.texto + ' (' + p.det + ')' : '',
+      d.statusPlanilha || '', d.tipoRecusa || '', d.setorRecusa || '', d.motivoRecusa || '', d.detalheRecusa || '', d.tempoDivContinuum ? hh(d.tempoDivContinuum) : '']; });
   const periodo = dataBR(r.de) + ' a ' + dataBR(diaSoma(r.ate, -1)), cd = FILTRO.cd ? nomeDoCD(FILTRO.cd) : 'Todos os CDs';
   const nome = `divergencias_${FILTRO.cd || 'todos-CDs'}_${dataCampo(r.de)}_a_${dataCampo(diaSoma(r.ate, -1))}`;
   // Resumo: totais do período e fornecedores com mais divergências
@@ -1288,7 +1351,7 @@ function exportarExcel(){
   const resumo = [['Divergências de ' + periodo + ' · ' + cd], ['Exportado em ' + dataHoraBR(agora)], [],
     ['NFs divergentes', l.length], ['Comerciais', cont(d => d.tipo === 'com')], ['Tributárias', cont(d => d.tipo === 'tri')],
     ['Tipo não informado', cont(d => d.tipo === 'nd')], ['Resolvidas', cont(d => d.status === 'resolvida')], ['Recusa total', cont(d => d.status === 'recusa_total')],
-    ['Recusa parcial', cont(d => d.status === 'recusa_parcial')], ['Em aberto', cont(d => !d.resolucao)],
+    ['Recusa parcial', cont(d => d.status === 'recusa_parcial')], ['Em aberto', cont(d => !d.encerrada)],
     ['Fora do prazo (em aberto)', cont(d => ['vencido', 'avaliar', 'recusar'].includes(prazo(d, agora).nivel))], [],
     ['Fornecedor', 'NFs', 'Comerciais', 'Tributárias', 'Recusas'],
     ...porForn.map(([f, n]) => [f, n, cont(d => d.fornecedor === f && d.tipo === 'com'), cont(d => d.fornecedor === f && d.tipo === 'tri'), cont(d => d.fornecedor === f && recusada(d))])];
@@ -1299,7 +1362,7 @@ function exportarExcel(){
     const serial = d => (d - d.getTimezoneOffset() * 6e4) / 864e5 + 25569; // data -> número de data do Excel (hora local)
     const ws = XLSX.utils.aoa_to_sheet([cab, ...linhas.map(x => x.map((v, i) => DATAS.includes(i) ? (v ? serial(v) : '') : v))]);
     linhas.forEach((x, i) => DATAS.forEach(c => { const ref = XLSX.utils.encode_cell({ r: i + 1, c }); if(ws[ref] && ws[ref].t === 'n') ws[ref].z = 'dd/mm/yyyy hh:mm'; }));
-    ws['!cols'] = [10, 14, 16, 30, 12, 16, 40, 20, 14, 16, 16, 16, 16, 16, 12, 30].map(wch => ({ wch }));
+    ws['!cols'] = [10, 14, 16, 30, 12, 16, 40, 20, 14, 16, 16, 16, 16, 16, 12, 30, 14, 12, 14, 26, 36, 14].map(wch => ({ wch }));
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: linhas.length, c: cab.length - 1 } }) };
     const wr = XLSX.utils.aoa_to_sheet(resumo); wr['!cols'] = [{ wch: 34 }, { wch: 8 }, { wch: 11 }, { wch: 11 }, { wch: 9 }];
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Divergências'); XLSX.utils.book_append_sheet(wb, wr, 'Resumo');
@@ -1315,22 +1378,23 @@ function desenharBase(){
   desenharVoltar();
   const vs = visiveis(), l = vs.filter(d => !q || norm([d.senha, d.nf, d.fornecedor, d.categoria, d.descricao, d.chamado, d.motivo, STATUS[d.status], NOME_TIPO[d.tipo]].join(' ')).includes(q))
     .map(d => ({ d, p: prazoC(d) })) // mais urgentes primeiro; encerradas por último, as mais recentes antes
-    .sort((a, b) => NIVEL_ORDEM[a.p.nivel] - NIVEL_ORDEM[b.p.nivel] || (a.p.nivel === 'fim' ? (b.d.resolucao || 0) - (a.d.resolucao || 0) : (inicioPrazo(a.d) || 0) - (inicioPrazo(b.d) || 0)));
+    .sort((a, b) => NIVEL_ORDEM[a.p.nivel] - NIVEL_ORDEM[b.p.nivel] || (a.p.nivel === 'fim' ? (b.d.resolucao || b.d.agenda || 0) - (a.d.resolucao || a.d.agenda || 0) : (inicioPrazo(a.d) || 0) - (inicioPrazo(b.d) || 0)));
   const mostra = Math.min(l.length, LIMITE_BASE);
-  $('contaBase').textContent = l.length + ' de ' + vs.length + ' NFs divergentes' + (VISAO === 'hist' && BANCO.ok ? ' (histórico completo)' : '') + (filtroAtivo() ? ' (com filtros)' : '') + (l.length > mostra ? ' · mostrando ' + mostra : '');
+  $('contaBase').textContent = l.length + ' de ' + vs.length + ' NFs com divergência' + (VISAO === 'hist' && BANCO.ok ? ' (histórico completo)' : '') + (filtroAtivo() ? ' (com filtros)' : '') + (l.length > mostra ? ' · mostrando ' + mostra : '');
   $('maisBase').classList.toggle('hidden', l.length <= mostra);
   $('maisBase').textContent = 'Mostrar mais ' + Math.min(CONFIG.MAX_LINHAS_BASE, l.length - mostra) + ' de ' + (l.length - mostra) + ' restantes';
   $('corpo').innerHTML = l.slice(0, mostra).map(({ d, p }) => { const h = horas(d);
     // Tempo: até encerrar (corrido e, se diferente, o útil) ou, em aberto, desde o início da tratativa
     const hu = horasUteis(d), tempo = h != null ? 'em ' + hh(h) + (hu != null && Math.abs(hu - h) > .02 ? ' (útil ' + hh(hu) + ')' : '')
-      : d.resolucao ? 'sem horário de início' : inicioDe(d) ? 'aberta há ' + hh(Math.max(0, (agora - inicioDe(d)) / 36e5)) : '';
-    const celPrazo = p.nivel === 'fim' ? `<span class="fim">${STATUS[d.status]}</span><span class="prazo-det">${d.resolucao ? dataHoraBR(d.resolucao) : ''}${tempo ? ' · ' + tempo : ''}</span>`
+      : d.encerrada ? (d.resolucao ? 'sem horário de início' : 'encerrada pela planilha') : inicioDe(d) ? 'aberta há ' + hh(Math.max(0, (agora - inicioDe(d)) / 36e5)) : '';
+    const recusa = recusada(d) && (d.motivoRecusa || d.detalheRecusa) ? `<span class="prazo-det motivo-rec" title="${esc([d.setorRecusa, d.motivoRecusa, d.detalheRecusa].filter(Boolean).join(' · '))}">${esc(d.motivoRecusa || d.detalheRecusa)}</span>` : '';
+    const celPrazo = p.nivel === 'fim' ? `<span class="fim">${STATUS[d.status]}</span><span class="prazo-det">${d.resolucao ? dataHoraBR(d.resolucao) : ''}${tempo ? (d.resolucao ? ' · ' : '') + tempo : ''}</span>${recusa}`
       : !p.nivel ? '<span class="vazio">Sem data</span>'
       : `<span class="prazo ${p.nivel}">${p.texto}</span><span class="prazo-det">${p.det}${tempo ? ' · ' + tempo : ''}</span>`
         + (p.nivel === 'vencido' ? `<button type="button" class="btn-prioridade" data-email="${esc(d.id)}" title="Monta o e-mail de prioridade para os responsáveis da categoria (com prévia)">Solicitar prioridade ✉</button>`
           : d.status === 'prioridade' ? `<button type="button" class="link btn-email" data-email="${esc(d.id)}" title="Abrir a prévia do e-mail de prioridade de novo">✉ E-mail de prioridade</button>` : '');
     const tipo = d.tipoArquivo === 'nd' ? seletorTipo(d) : `<span class="tag ${d.tipo}" title="${esc((d.descricao ? 'Divergência: ' + d.descricao + '\nMotivo: ' + d.motivo + '\n' : '') + (d.tipoPorColuna ? 'Definido pelas colunas INI/FIM DIV (divergência sem texto)' : d.tipo === 'nd' ? 'DIVERGÊNCIA DOS PEDIDOS e colunas INI/FIM DIV vazias' : 'Definido pelo texto de DIVERGÊNCIA DOS PEDIDOS'))}">${NOME_TIPO[d.tipo]}${d.tipoPorColuna ? '*' : ''}</span>`;
-    return `<tr class="${d.resolucao ? (recusada(d) ? 'recusada' : '') : 'aberta nv-' + (p.nivel || 'sem')}">`
+    return `<tr class="${d.encerrada ? (recusada(d) ? 'recusada' : 'encerrada') : 'aberta nv-' + (p.nivel || 'sem')}">`
       + `<td data-rot="Status">${seletorStatus(d)}</td>`
       + `<td data-rot="Senha / NF"><span class="senha">${esc(d.senha)}</span><span class="sub-cel">NF ${esc(d.nf) || '–'}</span></td>`
       + `<td data-rot="Fornecedor"><span class="forn" title="${esc(d.fornecedor)}">${esc(d.fornecedor)}</span><span class="sub-cel">${tipo}</span></td>`
@@ -1356,7 +1420,9 @@ async function definirDados(registros, origem, real = false){ // real: veio de u
   if(!real) VISAO = 'base'; // dados embutidos nunca se misturam com o histórico
   const rep = registros.unidas || 0, inval = registros.datasInvalidas || 0; // linhas repetidas unidas e datas impossíveis ignoradas
   const porCD = CONFIG.CDS.map(c => [c, registros.filter(d => d.cdCod === c.codigo).length]).filter(([, n]) => n).map(([c, n]) => c.codigo + ' ' + c.nome + ': ' + n).join(', ');
-  $('aviso').textContent = registros.semDivergentes || (origem + ' · ' + registros.length + ' NFs divergentes' + (porCD ? ' (' + porCD + ')' : '')
+  const enc = registros.filter(d => d.encerrada).length, rcs = registros.filter(recusada).length;
+  $('aviso').textContent = registros.semDivergentes || (origem + ' · ' + registros.length + ' NFs com divergência' + (porCD ? ' (' + porCD + ')' : '')
+    + ` · ${registros.length - enc} em aberto, ${enc - rcs} resolvidas, ${rcs} recusadas`
     + (rep ? ' · ' + rep + (rep === 1 ? ' linha repetida (mesma senha e NF) foi unida' : ' linhas repetidas (mesma senha e NF) foram unidas') : '')
     + (inval ? ' · atenção: ' + inval + (inval === 1 ? ' data impossível foi ignorada' : ' datas impossíveis foram ignoradas') + ' (ex.: 31/02)' : '')) + noBanco;
   redesenhar();
@@ -1402,6 +1468,8 @@ $('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) retu
 $('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
 $('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn, 'fornecedor reincidente ' + b.dataset.forn); };
 function filtrarFornecedor(nome){ $('fForn').value = norm(nome) === FILTRO.forn ? '' : nome; lerFiltros(); redesenhar(); } // clicar de novo tira o filtro
+$('tfForn').onchange = () => { $('fForn').value = $('tfForn').value; LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); };
+$('tfCat').onchange = () => { $('fCat').value = $('tfCat').value; LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); };
 $('pForn').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
 $('pDisp').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
 $('pDisp').onkeydown = e => { const b = e.target.closest('[data-forn]'); if(b && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); filtrarFornecedor(b.dataset.forn); } };
@@ -1458,7 +1526,7 @@ $('corpo').onchange = e => {
     const sv = lerSalvo(CONFIG.CHAVE_CHAMADOS), v = c.value.trim();
     d.chamadoManual = v || null; if(v) sv[d.id] = v; else delete sv[d.id];
     gravarSalvo(sv, CONFIG.CHAVE_CHAMADOS); c.value = v;
-    if(v && !d.statusManual && !d.resolucao) definirStatus(d, 'chamado'); // número digitado = chamado aberto agora
+    if(v && !d.statusManual && !d.encerrada) definirStatus(d, 'chamado'); // número digitado = chamado aberto agora
     alterou(d); desenharBase(); return;
   }
   if('status' in c.dataset){ // status do chamado: guarda o horário de cada etapa (navegador e banco)
