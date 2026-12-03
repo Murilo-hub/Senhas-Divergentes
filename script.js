@@ -171,7 +171,9 @@ const CONFIG = {
     detalheRecusa: ['detalhe recusa','detalhe da recusa'],
     pedidos:       ['pedidos c5','pedidos nf','pedidos','pedido']
   },
-  OBRIGATORIAS: ['senha','agenda','cd','fornecedor','divergencia'],
+  OBRIGATORIAS: ['senha','agenda','cd','fornecedor'],
+  // e pelo menos UMA coluna que mostre a divergência (texto, horários ou tempo de divergência, ou o STATUS)
+  COLUNAS_DIVERGENCIA: ['divergencia','iniCom','fimCom','iniTri','fimTri','tempoDivCom','tempoDivTri','status'],
   // Arquivo de produtos (Excel ou CSV) da aba Categorias: liga o fornecedor (pelo nome ou CNPJ) a uma categoria.
   // Em cada coluna vale o primeiro nome da lista que existir no arquivo. É preciso ter Categoria e Fornecedor (ou CNPJ).
   // Se nenhum nome bater, Fornecedor e Categoria aceitam qualquer coluna que contenha a palavra (ex.: "DESC FORNECEDOR"), menos colunas de código.
@@ -187,7 +189,7 @@ const CONFIG = {
     'distribuidora','distribuicao','dist','atacadista','atacado','de','do','da','dos','das','e','brasil','brasileira','grupo','group',
     'alimentos','alimenticios','produtos','bebidas','cosmeticos','higiene','limpeza','embalagens','foods','food','participacoes',
     'importadora','importacao','exportacao','imp','exp','servicos','logistica'],
-  LINHAS_PARA_ACHAR_CABECALHO: 30  // exportações às vezes têm linhas de título antes do cabeçalho
+  LINHAS_PARA_ACHAR_CABECALHO: 50  // exportações às vezes têm linhas de título antes do cabeçalho
 };
 
 /* ===== Utilitários ===== */
@@ -375,8 +377,9 @@ function paraData(v){ // aceita Date, número do Excel, 15/03/2026 14:30 e 2026-
     return d; }
   const d = new Date(s); return isNaN(d) ? null : d;
 }
-function lerCSV(t){ // leitor de CSV simples: separador ; ou , e campos entre aspas
-  const l1 = t.split('\n')[0], sep = (l1.match(/;/g)||[]).length > (l1.match(/,/g)||[]).length ? ';' : ',';
+function lerCSV(t){ // leitor de CSV simples: separador ; , ou tabulação (o mais usado nas primeiras linhas) e campos entre aspas
+  const amostra = t.split('\n').slice(0, 40).join('\n'), conta = c => amostra.split(c).length - 1;
+  const sep = ['\t', ';', ','].reduce((a, c) => conta(c) > conta(a) ? c : a, ','); // decide por várias linhas: a 1ª pode ser só um título
   const rows = []; let r = [], c = '', q = false;
   for(let i = 0; i < t.length; i++){ const ch = t[i];
     if(q){ if(ch === '"'){ if(t[i+1] === '"'){ c += '"'; i++; } else q = false; } else c += ch; }
@@ -387,13 +390,26 @@ function lerCSV(t){ // leitor de CSV simples: separador ; ou , e campos entre as
   if(c || r.length){ r.push(c); rows.push(r); }
   return rows;
 }
-function acharCabecalho(rows){ // procura a linha que tem todas as colunas obrigatórias
+const NOME_COLUNA = { senha: 'SENHA', agenda: 'DATA/HORA AGENDA', cd: 'CD', fornecedor: 'FORNECEDOR' };
+function acharCabecalho(rows){ // procura a linha que tem as colunas obrigatórias e pelo menos uma coluna de divergência
+  let melhor = null; // a linha mais parecida com um cabeçalho, para explicar o que faltou
   for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
-    const cab = rows[i].map(norm), idx = {};
+    const cab = (rows[i] || []).map(norm), idx = {};
     for(const k in CONFIG.COLUNAS) idx[k] = cab.findIndex(h => CONFIG.COLUNAS[k].map(norm).includes(h));
-    if(CONFIG.OBRIGATORIAS.every(k => idx[k] >= 0)) return { linha: i, idx };
+    const ok = CONFIG.OBRIGATORIAS.filter(k => idx[k] >= 0), temDiv = CONFIG.COLUNAS_DIVERGENCIA.some(k => idx[k] >= 0);
+    if(ok.length === CONFIG.OBRIGATORIAS.length && temDiv) return { linha: i, idx };
+    const nota = ok.length + (temDiv ? 1 : 0);
+    if(!melhor || nota > melhor.nota) melhor = { nota, linha: i, faltam: CONFIG.OBRIGATORIAS.filter(k => idx[k] < 0).map(k => NOME_COLUNA[k] || k), temDiv,
+      titulos: (rows[i] || []).map(x => String(x ?? '').trim()).filter(Boolean).slice(0, 12) };
   }
-  return null;
+  acharCabecalho.melhor = melhor; return null;
+}
+function erroCabecalho(rows){ // explica por que o cabeçalho não foi reconhecido
+  const m = acharCabecalho.melhor;
+  if(!rows.length || !m || !m.titulos.length) return 'A planilha está vazia ou não tem uma linha de títulos nas primeiras ' + CONFIG.LINHAS_PARA_ACHAR_CABECALHO + ' linhas.';
+  if(m.titulos.length === 1 && /[;,\t]/.test(m.titulos[0])) return 'As colunas parecem estar todas numa célula só (separador do arquivo não reconhecido). Abra no Excel e salve como .xlsx, ou exporte de novo.';
+  const faltam = [...m.faltam, ...(m.temDiv ? [] : ['uma coluna de divergência (DIVERGÊNCIA DOS PEDIDOS, INI/FIM DIV ou TEMPO DIV)'])];
+  return `Não encontrei o cabeçalho completo. Na linha ${m.linha + 1} da planilha faltou: ${faltam.join(', ')}. Títulos encontrados nessa linha: ${m.titulos.join(' | ')}${m.titulos.length === 12 ? ' …' : ''}. Se a coluna existe com outro nome, ele pode ser incluído em COLUNAS no código.`;
 }
 function duracaoHoras(v){ // "06:38:46", número do Excel (fração de dia) ou hora do Excel (Date de 1899) -> horas; vazio/zero -> 0
   if(v === '' || v == null) return 0;
@@ -409,7 +425,7 @@ function desfechoDoStatus(st, tipoRecusa){ // STATUS da planilha -> '' (em abert
 }
 function montarRegistros(rows){ // converte linhas da planilha em objetos padronizados
   const c = acharCabecalho(rows);
-  if(!c) throw new Error('Não encontrei o cabeçalho com as colunas Senha, DATA/HORA AGENDA, CD, FORNECEDOR e DIVERGÊNCIA DOS PEDIDOS. Confira os nomes ou ajuste COLUNAS no código.');
+  if(!c) throw new Error(erroCabecalho(rows));
   const idx = c.idx, reTrib = new RegExp(CONFIG.REGEX_TRIBUTARIA);
   TEM_RESOLUCAO = idx.resolucao >= 0;
   const sem = CONFIG.SEM_DIVERGENCIA.map(norm), stDiv = CONFIG.STATUS_DIVERGENTE.map(norm), cdsVistos = new Set();
