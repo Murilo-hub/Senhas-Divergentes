@@ -1553,6 +1553,87 @@ tr.recusada td {
 .fl.corrido { background: color-mix(in srgb, var(--mu) 55%, transparent); }
 .fl.util    { background: var(--ok); }
 
+/* Quadro "Fornecedores e tempo de resolução": filtros, resumo do tempo por chamado e linha de tempo de cada fornecedor */
+.tf-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+
+.tf-filtros select {
+  font-size: 13.5px;
+  padding: 7px 10px;
+  min-height: 36px;
+  max-width: 300px;
+}
+
+.tf-nota {
+  margin: 8px 0 14px;
+}
+
+.tf-resumo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.tf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.tf-card span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mu);
+}
+
+.tf-card b {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-card b i {
+  font-style: normal;
+  color: var(--mu);
+  font-weight: 400;
+}
+
+.tf-card small {
+  font-size: 11.5px;
+  color: var(--mu);
+}
+
+.tf-card.principal {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--bd));
+  background: color-mix(in srgb, var(--ok) 8%, var(--card));
+}
+
+.tf-card.principal b {
+  color: var(--ok);
+}
+
+.t-linha {
+  margin-top: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-linha small {
+  font-weight: 400;
+  color: var(--mu);
+}
+
 /* Gráfico de dispersão: fornecedores (quantidade × tempo médio) */
 .dispersao {
   width: 100%;

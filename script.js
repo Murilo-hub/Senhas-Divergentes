@@ -291,6 +291,12 @@ const horasUteis = d => { const i = inicioTempo(d); return i && d.resolucao && d
 let METRICA = (() => { try{ return localStorage.getItem('painel-senhas-metrica') === 'util' ? 'util' : 'corrido'; } catch(e){ return 'corrido'; } })();
 const tempoDe = d => METRICA === 'util' ? horasUteis(d) : horas(d); // tempo usado nas médias, conforme a escolha "Corrido / Útil"
 const NOME_METRICA = { corrido: 'tempo corrido', util: 'tempo útil (expediente)' };
+function resumoTempo(lista){ // tempo POR CHAMADO dos resolvidos: média corrida, média útil, menor e maior (corrido) e quantos ficaram de fora
+  const c = [], u = []; let semInicio = 0;
+  for(const d of lista){ if(d.status !== 'resolvida') continue; const t = horas(d); if(t == null){ semInicio++; continue; } c.push(t); const x = horasUteis(d); if(x != null) u.push(x); }
+  const med = v => v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  return { n: c.length, nUtil: u.length, corrido: med(c), util: med(u), min: c.length ? Math.min(...c) : null, max: c.length ? Math.max(...c) : null, semInicio };
+}
 function mediaTempo(lista){ // média só dos chamados RESOLVIDOS com início registrado; informa quantos ficaram de fora
   let soma = 0, n = 0, semInicio = 0;
   for(const d of lista){ if(d.status !== 'resolvida') continue; const t = tempoDe(d); if(t == null){ semInicio++; continue; } soma += t; n++; }
@@ -1050,8 +1056,6 @@ function desenharPainel(){
     { v: resolv, t: 'resolvidas', cor: 'ok', sit: 'resolvida' },
     { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
     { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
-    { v: m.media != null ? hh(m.media) : '–', t: 'tempo médio de resolução', cor: 'ok',
-      sub: `${NOME_METRICA[METRICA]} · média de ${m.n} ${m.n === 1 ? 'chamado' : 'chamados'}` + (m.semInicio ? ` · ${m.semInicio} sem início, fora da média` : '') },
     { v: conferir, t: 'categoria a conferir', cor: 'tri', sit: 'conferir', so: conferir > 0 },
     { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];
   $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { const sel = k.sit && FILTRO.sit === k.sit;
@@ -1075,29 +1079,45 @@ function topFornecedores(tipo, ordem){ // fornecedores: quantidade de divergênc
   for(const d of base){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
   const l = [...por].map(([nome, l]) => ({ nome, total: l.length, com: l.filter(x => x.tipo === 'com').length,
     tri: l.filter(x => x.tipo === 'tri').length, nd: l.filter(x => x.tipo === 'nd').length, rec: l.filter(recusada).length,
-    tempo: mediaTempo(l), cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }));
-  return (ordem === 'tempo' ? l.filter(x => x.tempo.media != null).sort((a, b) => b.tempo.media - a.tempo.media || b.total - a.total) : l.sort((a,b) => b.total - a.total)).slice(0, CONFIG.TOP_N);
+    rt: resumoTempo(l), cats: [...contar(l, x => x.categoria)].sort((a,b) => b[1] - a[1]).slice(0, 4) }));
+  return (ordem === 'tempo' ? l.filter(x => x.rt.n).sort((a, b) => b.rt.corrido - a.rt.corrido || b.total - a.total) : l.sort((a,b) => b.total - a.total)).slice(0, CONFIG.TOP_N);
 }
-function desenharTopFornecedores(dv, temCat){
+const tempoTxt = (r, curto) => r.n ? `${hh(r.corrido)} corrido · ${r.util != null ? hh(r.util) : '–'} útil` + (curto ? '' : ` <small>(${r.n} ${r.n === 1 ? 'resolvido' : 'resolvidos'})</small>`) : '–';
+function desenharTopFornecedores(dv, temCat){ // "Fornecedores e tempo de resolução": resumo do tempo por chamado + ranking dos fornecedores
+  // Filtros do quadro: são os mesmos do topo da página (mudar aqui muda lá, e vice-versa)
+  const fs = $('tfForn'), fc = $('tfCat'), nomes = [...new Set(todas().filter(passaFiltroSemFornecedor).map(d => d.fornecedor))].sort();
+  fs.innerHTML = '<option value="">Todos os fornecedores</option>' + nomes.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  const atual = nomes.find(n => norm(n) === FILTRO.forn); if(FILTRO.forn && !atual) fs.insertAdjacentHTML('beforeend', `<option value="${esc($('fForn').value)}">${esc($('fForn').value)} (texto)</option>`);
+  fs.value = FILTRO.forn ? (atual || $('fForn').value) : ''; fc.innerHTML = $('fCat').innerHTML; fc.value = $('fCat').value;
+  fs.closest('.campo').classList.toggle('ativo', !!FILTRO.forn); fc.closest('.campo').classList.toggle('ativo', !!FILTRO.cat);
+  // Resumo do tempo por chamado (todos os fornecedores do filtro)
+  const r = resumoTempo(dv);
+  $('tfResumo').innerHTML = !r.n ? `<p class="vazio">Nenhum chamado resolvido com horário de início neste filtro${r.semInicio ? ` (${r.semInicio} sem horário de início)` : ''}.</p>`
+    : `<div class="tf-card principal"><span>Tempo médio por chamado</span><b>${hh(r.corrido)}</b><small>tempo corrido (da abertura à resolução)</small></div>`
+    + `<div class="tf-card"><span>Tempo útil por chamado</span><b>${r.util != null ? hh(r.util) : '–'}</b><small>só dentro do expediente (08h–18h, seg. a sex.)</small></div>`
+    + `<div class="tf-card"><span>Menor / maior</span><b>${hh(r.min)} <i>/</i> ${hh(r.max)}</b><small>tempo corrido de um chamado</small></div>`
+    + `<div class="tf-card"><span>Chamados na conta</span><b>${r.n}</b><small>resolvidos${r.semInicio ? ` · ${r.semInicio} sem horário de início, fora` : ''}</small></div>`;
+  // Ranking dos fornecedores
   const tipo = $('filtroTipo').value, ordem = $('fornOrdem').value, f = topFornecedores(tipo, ordem);
-  const maxF = Math.max(0, ...f.map(x => x.total)), maxT = Math.max(0, ...f.map(x => x.tempo.media || 0));
+  const maxF = Math.max(0, ...f.map(x => x.total)), maxT = Math.max(0, ...f.map(x => x.rt.corrido || 0));
   $('pForn').innerHTML = f.length ? f.map(x => {
     const chips = !temCat ? '' : '<div class="chips">' + x.cats.map(([c,n]) => `<span class="chip">${esc(c)} (${n})</span>`).join('') + '</div>';
-    const barra = ordem === 'tempo' ? `<div class="tr"><div class="fl tempo" style="width:${x.tempo.media / maxT * 100}%"></div></div>`
+    const barra = ordem === 'tempo' ? `<div class="tr"><div class="fl tempo" style="width:${x.rt.corrido / maxT * 100}%"></div></div>`
       : tipo === 'todos' ? `<div class="tr" style="display:flex;width:${x.total / maxF * 100}%">` + [['com', x.com], ['tri', x.tri], ['nd', x.nd]]
           .filter(([, n]) => n).map(([c, n]) => `<div class="fl ${c}" style="width:${n / x.total * 100}%;border-radius:0"></div>`).join('') + '</div>'
       : `<div class="tr"><div class="fl ${tipo}" style="width:${x.total / maxF * 100}%"></div></div>`;
     const partes = '<span class="por-tipo">' + (tipo !== 'todos' ? [] : [['com', x.com, 'com.'], ['tri', x.tri, 'trib.'], ['nd', x.nd, 'sem tipo']]).concat([['rec', x.rec, x.rec === 1 ? 'recusa' : 'recusas']])
       .filter(([, n]) => n).map(([c, n, t]) => `<i class="${c}">${n} ${t}</i>`).join('') + '</span>';
-    const tempo = x.tempo.media != null ? `<span class="t-medio" title="${esc(NOME_METRICA[METRICA])}: média de ${x.tempo.n} ${x.tempo.n === 1 ? 'chamado resolvido' : 'chamados resolvidos'}">⏱ ${hh(x.tempo.media)} <small>(${x.tempo.n})</small></span>` : '<span class="t-medio vazio">⏱ –</span>';
-    const principal = ordem === 'tempo' ? `${tempo}<b>${x.total}</b>` : `${tempo}<b>${x.total}</b>`;
-    return `<div class="row forn-row${norm(x.nome) === FILTRO.forn ? ' sel' : ''}"><div class="top"><button type="button" class="link nome-forn" data-forn="${esc(x.nome)}" title="Ver só este fornecedor">${esc(x.nome)}</button><span class="dir">${partes}${principal}</span></div>${barra}${chips}</div>`;
+    const tempo = `<div class="t-linha${x.rt.n ? '' : ' vazio'}" title="${x.rt.n ? `Menor ${hh(x.rt.min)} · maior ${hh(x.rt.max)}` : 'Nenhum chamado resolvido com horário de início'}">⏱ Por chamado: ${x.rt.n ? tempoTxt(x.rt) : 'sem chamado resolvido com horário'}</div>`;
+    return `<div class="row forn-row${norm(x.nome) === FILTRO.forn ? ' sel' : ''}"><div class="top"><button type="button" class="link nome-forn" data-forn="${esc(x.nome)}" title="Ver só este fornecedor">${esc(x.nome)}</button>`
+      + `<span class="dir">${partes}<b title="Divergências">${x.total}</b></span></div>${barra}${tempo}${chips}</div>`;
   }).join('') : '<p class="vazio">' + (ordem === 'tempo' ? 'Nenhum fornecedor com chamado resolvido e horário de início neste filtro.' : 'Sem dados para este filtro.') + '</p>';
   const datas = dv.map(d => d.agenda).filter(Boolean).sort((a, b) => a - b);
   const escopo = (VISAO === 'hist' && BANCO.ok ? '<b>Histórico completo</b>' : '<b>Base carregada</b>') + (FILTRO.cd ? ' · CD ' + esc(nomeDoCD(FILTRO.cd)) : ' · todos os CDs') + (filtroAtivo() ? ' (com filtros)' : '') + `: ${dv.length} ${dv.length === 1 ? 'senha' : 'senhas'}`
     + (datas.length ? (dataBR(datas[0]) === dataBR(datas.at(-1)) ? ' de ' + dataBR(datas[0]) : ` de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))}`) : '') + '.';
-  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo} ⏱ = ${NOME_METRICA[METRICA]} médio (chamados resolvidos). Clique no nome para ver só o fornecedor.</p>`);
+  $('pForn').insertAdjacentHTML('afterbegin', `<p class="vazio legenda">${escopo} O número à direita é a quantidade de divergências; "por chamado" é o tempo médio de cada chamado resolvido (corrido e útil). Clique no nome para ver só o fornecedor.</p>`);
 }
+function passaFiltroSemFornecedor(d){ const f = FILTRO.forn; FILTRO.forn = ''; try{ return passaFiltro(d); } finally{ FILTRO.forn = f; } } // para listar os fornecedores do filtro
 function mediana(v){ const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; }
 function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio de resolução (y)
   const por = new Map(); for(const d of dv){ if(!por.has(d.fornecedor)) por.set(d.fornecedor, []); por.get(d.fornecedor).push(d); }
@@ -1448,6 +1468,8 @@ $('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) retu
 $('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
 $('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn, 'fornecedor reincidente ' + b.dataset.forn); };
 function filtrarFornecedor(nome){ $('fForn').value = norm(nome) === FILTRO.forn ? '' : nome; lerFiltros(); redesenhar(); } // clicar de novo tira o filtro
+$('tfForn').onchange = () => { $('fForn').value = $('tfForn').value; LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); };
+$('tfCat').onchange = () => { $('fCat').value = $('tfCat').value; LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); };
 $('pForn').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
 $('pDisp').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
 $('pDisp').onkeydown = e => { const b = e.target.closest('[data-forn]'); if(b && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); filtrarFornecedor(b.dataset.forn); } };

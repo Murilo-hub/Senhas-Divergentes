@@ -105,9 +105,15 @@
   <div class="aviso" id="avisoCat"></div>
   <div class="kpis" id="kpis"></div>
   <div class="painel">
-    <div class="bar" style="margin-bottom:8px"><h2 style="margin:0">Top fornecedores</h2>
-      <span class="controles"><select id="fornOrdem" aria-label="Ordenar fornecedores"><option value="qtd">Mais divergências</option><option value="tempo">Maior tempo médio</option></select>
-      <select id="filtroTipo" aria-label="Tipo de divergência"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></span></div>
+    <h2>Fornecedores e tempo de resolução</h2>
+    <div class="tf-filtros">
+      <label class="campo"><span>Fornecedor</span><select id="tfForn"></select></label>
+      <label class="campo"><span>Categoria</span><select id="tfCat" class="f-cat"></select></label>
+      <label class="campo"><span>Tipo</span><select id="filtroTipo" aria-label="Tipo de divergência"><option value="todos">Comerciais e tributárias</option><option value="com">Só comerciais</option><option value="tri">Só tributárias</option></select></label>
+      <label class="campo"><span>Ordenar por</span><select id="fornOrdem" aria-label="Ordenar fornecedores"><option value="qtd">Mais divergências</option><option value="tempo">Maior tempo médio por chamado</option></select></label>
+    </div>
+    <p class="vazio legenda-mini tf-nota">Fornecedor e Categoria são os mesmos filtros do topo da página: escolher aqui muda lá também, e todo o Painel acompanha.</p>
+    <div class="tf-resumo" id="tfResumo"></div>
     <div id="pForn"></div>
   </div>
   <div class="painel hidden" id="painelFornDet">
