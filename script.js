@@ -20,6 +20,7 @@ const CONFIG = {
     admTributaria: ''           // ex.: 'adm.tributario@assai.com.br'
   },
   TOP_N: 10,                    // quantos itens mostrar em cada ranking
+  DISPERSAO_MIN_DIV: 2,         // no gráfico quantidade × tempo, só fornecedores com pelo menos tantas divergências (1 vira poluição visual)
   METRICA_TEMPO: 'media',       // 'media' ou 'mediana' (tempo de resolução por categoria, em horas)
   // CDs que usam o painel: só entram linhas destes CDs (pelo número ou pelo nome, sem acento e sem maiúsculas).
   // Para incluir outro CD, acrescente uma linha. Cada computador escolhe o seu CD no filtro do topo.
@@ -357,12 +358,12 @@ function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Ba
   const atual = d.categoria === SEM_CATEGORIA ? '' : d.categoria, opc = o => `<option value="${esc(o)}"${o === atual ? ' selected' : ''}>${esc(o)}</option>`;
   const cats = listaCategorias(), naLista = Object.values(cats).some(l => l.includes(atual)), auto = ORIGEM_AUTO[d.categoriaOrigem];
   const cf = d.confianca, titulo = auto ? `Sugerida ${auto}: ${atual}.\n${NOME_CONF[cf.nivel]} (${pct(cf.pct)}). ${cf.det}.\nEscolha na lista para confirmar ou trocar.` : (atual || 'Escolha a categoria');
-  const selo = auto && cf.nivel === 'baixa' ? '<span class="selo-conferir" title="' + esc(titulo) + '">⚠ Conferir</span>' : auto && cf.nivel === 'media' ? '<span class="selo-media" title="' + esc(titulo) + '">' + pct(cf.pct) + '</span>' : '';
-  return selo + `<select class="sel-cat${auto ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
+  const selo = auto && cf.nivel === 'baixa' ? '<span class="conf-icone" title="' + esc(titulo) + '" aria-label="Categoria a conferir">⚠</span>' : '';
+  return `<span class="cel-cat">${selo}<select class="sel-cat${auto ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
     + `<option value="">Escolha a categoria…</option>`
     + (atual && !naLista ? `<optgroup label="${d.categoriaOrigem === 'planilha' ? 'Da planilha' : 'Outras'}">${opc(atual)}</optgroup>` : '') // valor fora da lista
     + Object.entries(cats).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(opc).join('')}</optgroup>`).join('')
-    + '</select>';
+    + '</select></span>';
 }
 
 /* ===== 1) LEITURA DA PLANILHA ===== */
@@ -1080,7 +1081,8 @@ function desenharPainel(){
   const temCat = dv.some(d => d.categoria !== SEM_CATEGORIA);
   $('estadoVazio').classList.toggle('hidden', todas().length > 0);
   $('avisoCat').innerHTML = !dv.length ? '' : !temCat ? 'Nenhuma NF tem categoria ainda. Carregue o arquivo de PLUs na aba Categorias ou escolha a categoria na Base detalhada.'
-    : conferir ? `<b>${conferir}</b> ${conferir === 1 ? 'NF está' : 'NFs estão'} com a categoria sugerida em <b>confiança baixa</b>: os números por categoria podem ter erro. <button type="button" class="link" data-sit="conferir">Conferir agora</button>` : '';
+    : conferir ? `<span class="nota-conferir">⚠ ${conferir} ${conferir === 1 ? 'NF com categoria' : 'NFs com categoria'} a conferir (sugestão de confiança baixa) · <button type="button" class="link" data-sit="conferir">ver</button></span>` : '';
+  $('avisoCat').classList.toggle('discreto', !!temCat && !!conferir);
   // Indicadores: os que filtram ficam marcados enquanto o filtro deles estiver valendo (clicar de novo tira o filtro)
   const kpis = [
     { v: dv.length, t: 'NFs com divergência', cor: 'pri', sub: `${abertas} em aberto · ${dv.length - abertas} encerradas (resolvidas ou recusadas)` },
@@ -1090,7 +1092,6 @@ function desenharPainel(){
     { v: resolv, t: 'resolvidas', cor: 'ok', sit: 'resolvida' },
     { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
     { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
-    { v: conferir, t: 'categoria a conferir', cor: 'tri', sit: 'conferir', so: conferir > 0 },
     { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];
   $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { const sel = k.sit && FILTRO.sit === k.sit;
     const ini = k.sit ? `<button type="button" data-sit="${k.sit}" aria-pressed="${sel}" title="${sel ? 'Filtro aplicado: clique para tirar' : 'Clique para ver estas NFs na Base detalhada'}"` : '<div';
@@ -1153,27 +1154,49 @@ function desenharTopFornecedores(dv, temCat){ // "Fornecedores e tempo de resolu
 }
 function passaFiltroSemFornecedor(d){ const f = FILTRO.forn; FILTRO.forn = ''; try{ return passaFiltro(d); } finally{ FILTRO.forn = f; } } // para listar os fornecedores do filtro
 function mediana(v){ const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; }
-function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio de resolução (y)
+function passoBonito(max, alvo){ const bruto = max / alvo || 1, p = 10 ** Math.floor(Math.log10(bruto)), n = bruto / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+function passoHoras(max){ for(const s of [.25, .5, 1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 168]) if(max / s <= 5) return s; return Math.ceil(max / 5 / 168) * 168; }
+const CLASSES_DISP = { crit: ['Muitas e demoradas', 'abx'], lento: ['Poucas, mas demoradas', 'tri'], muitas: ['Muitas, mas rápidas', 'com'], ok: ['Poucas e rápidas', 'mu'] };
+function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio por chamado (y), com legenda e lista dos que precisam de atenção
   const por = new Map(); for(const d of dv){ const f = nomeForn(d); if(!por.has(f)) por.set(f, []); por.get(f).push(d); }
-  const pts = [...por].map(([nome, l]) => ({ nome, total: l.length, t: mediaTempo(l) })).filter(p => p.t.media != null).sort((a, b) => b.total - a.total).slice(0, 40);
-  if(pts.length < 2){ $('pDisp').innerHTML = '<p class="vazio">É preciso de pelo menos 2 fornecedores com chamados resolvidos (com horário de início) neste filtro.</p>'; return; }
-  const W = 640, H = 280, L = 48, R = 14, T = 14, B = 36, mx = Math.max(...pts.map(p => p.total)), my = Math.max(...pts.map(p => p.t.media));
-  const X = v => L + v / (mx || 1) * (W - L - R), Y = v => H - B - v / (my || 1) * (H - T - B);
+  const todosPts = [...por].map(([nome, l]) => ({ nome, total: l.length, t: mediaTempo(l) })).filter(p => p.t.media != null);
+  const min = CONFIG.DISPERSAO_MIN_DIV, pts = todosPts.filter(p => p.total >= min || norm(p.nome) === FILTRO.forn).sort((a, b) => b.total - a.total).slice(0, 30), ocultos = todosPts.length - pts.length;
+  if(pts.length < 2){ $('pDisp').innerHTML = `<p class="vazio">É preciso de pelo menos 2 fornecedores com ${min} ou mais divergências e chamados resolvidos (com horário de início) neste filtro.</p>`; return; }
+  const W = 720, H = 330, L = 58, R = 20, T = 18, B = 46;
+  const mx = Math.max(...pts.map(p => p.total)) * 1.06; // eixo da quantidade em raiz quadrada: espalha os fornecedores com poucas divergências
+  const sy = passoHoras(Math.max(...pts.map(p => p.t.media))), my = Math.ceil(Math.max(...pts.map(p => p.t.media)) / sy) * sy || sy;
+  const X = v => L + Math.sqrt(v / mx) * (W - L - R), Y = v => H - B - v / my * (H - T - B);
   const medX = mediana(pts.map(p => p.total)), medY = mediana(pts.map(p => p.t.media));
   const classe = p => p.total >= medX && p.t.media >= medY ? 'crit' : p.t.media >= medY ? 'lento' : p.total >= medX ? 'muitas' : 'ok';
-  const marcas = [0, .5, 1].map(f => `<text x="${L - 6}" y="${Y(my * f) + 4}" class="eixo" text-anchor="end">${hh(my * f)}</text><text x="${X(mx * f)}" y="${H - B + 16}" class="eixo" text-anchor="middle">${Math.round(mx * f)}</text>`).join('');
-  const nomes = pts.filter(p => classe(p) === 'crit').sort((a, b) => b.total * b.t.media - a.total * a.t.media).slice(0, 4);
-  $('pDisp').innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="dispersao" role="img" aria-label="Fornecedores: quantidade de divergências e tempo médio de resolução">`
-    + `<rect x="${X(medX)}" y="${T}" width="${W - R - X(medX)}" height="${Y(medY) - T}" class="quad-crit"/>`
+  let grade = '';
+  for(const v of [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].filter(v => v <= mx)) grade += `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}" class="grade"/><text x="${X(v)}" y="${H - B + 16}" class="eixo" text-anchor="middle">${Math.round(v)}</text>`;
+  for(let v = 0; v <= my + 1e-9; v += sy) grade += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="grade"/><text x="${L - 8}" y="${Y(v) + 4}" class="eixo" text-anchor="end">${hh(v)}</text>`;
+  // pontos no mesmo lugar ficam lado a lado (senão um esconde o outro)
+  const ocup = new Map();
+  for(const p of pts){ const k = Math.round(X(p.total) / 6) + ',' + Math.round(Y(p.t.media) / 6), i = ocup.get(k) || 0; ocup.set(k, i + 1);
+    p.cx = X(p.total) + (i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 7 : 0); p.cy = Y(p.t.media); p.cl = classe(p); }
+  // nomes só dos mais críticos, sem sair do gráfico e sem encavalar
+  const atencao = pts.filter(p => p.cl === 'crit').sort((a, b) => b.total / mx + b.t.media / my - a.total / mx - a.t.media / my);
+  const caixas = [], rotulos = atencao.slice(0, 4).map(p => { const nome = p.nome.length > 20 ? p.nome.slice(0, 19) + '…' : p.nome, w = nome.length * 6.3;
+    const dir = p.cx + 10 + w < W - R, x = dir ? p.cx + 10 : p.cx - 10; let y = Math.max(T + 10, p.cy + 4);
+    for(let tent = 0; tent < 6 && caixas.some(c => Math.abs(c.y - y) < 13 && (dir ? x : x - w) < c.x2 && (dir ? x + w : x) > c.x1); tent++) y += 13;
+    caixas.push({ y, x1: dir ? x : x - w, x2: dir ? x + w : x });
+    return `<text x="${x}" y="${y}" class="pt-nome" text-anchor="${dir ? 'start' : 'end'}">${esc(nome)}</text>`; }).join('');
+  const conta = c => pts.filter(p => p.cl === c).length;
+  $('pDisp').innerHTML = '<div class="disp-legenda">' + Object.entries(CLASSES_DISP).map(([c, [t, cor]]) => `<span><i style="background:var(--${cor})"></i>${t} <b>${conta(c)}</b></span>`).join('') + '</div>'
+    + '<div class="disp-grade"><svg viewBox="0 0 ' + W + ' ' + H + '" class="dispersao" role="img" aria-label="Fornecedores: quantidade de divergências e tempo médio por chamado">'
+    + `<rect x="${X(medX)}" y="${T}" width="${Math.max(0, W - R - X(medX))}" height="${Math.max(0, Y(medY) - T)}" class="quad-crit"/>` + grade
     + `<line x1="${X(medX)}" x2="${X(medX)}" y1="${T}" y2="${H - B}" class="mediana"/><line x1="${L}" x2="${W - R}" y1="${Y(medY)}" y2="${Y(medY)}" class="mediana"/>`
-    + `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="base"/><line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="base"/>${marcas}`
-    + `<text x="${W - R - 4}" y="${T + 14}" class="quad-rot" text-anchor="end">Muitas e demoradas</text>`
-    + `<text x="${(L + W - R) / 2}" y="${H - 4}" class="eixo-rot" text-anchor="middle">Quantidade de divergências</text>`
-    + `<text x="12" y="${(T + H - B) / 2}" class="eixo-rot" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">Tempo médio</text>`
-    + pts.map(p => `<circle cx="${X(p.total)}" cy="${Y(p.t.media)}" r="${norm(p.nome) === FILTRO.forn ? 8 : 6}" class="pt ${classe(p)}${norm(p.nome) === FILTRO.forn ? ' sel' : ''}" data-forn="${esc(p.nome)}" tabindex="0"><title>${esc(p.nome)}: ${p.total} divergências · ${NOME_METRICA[METRICA]} médio ${hh(p.t.media)} (${p.t.n} resolvidas). Clique para ver só este fornecedor.</title></circle>`).join('')
-    + nomes.map(p => `<text x="${X(p.total) + 9}" y="${Y(p.t.media) + 4}" class="pt-nome">${esc(p.nome.length > 22 ? p.nome.slice(0, 21) + '…' : p.nome)}</text>`).join('')
-    + '</svg>'
-    + `<p class="vazio legenda-mini">Cada ponto é um fornecedor (até 40, os com mais divergências). As linhas tracejadas são as medianas: no canto vermelho ficam os que têm <b>muitas divergências e demoram</b> para resolver. Âmbar: poucas, mas demoradas. Azul: muitas, mas rápidas.</p>`;
+    + `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="base"/><line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="base"/>`
+    + `<text x="${(L + W - R) / 2}" y="${H - 8}" class="eixo-rot" text-anchor="middle">Quantidade de divergências (escala comprimida: espaça os números baixos)</text>`
+    + `<text x="14" y="${(T + H - B) / 2}" class="eixo-rot" text-anchor="middle" transform="rotate(-90 14 ${(T + H - B) / 2})">Tempo médio por chamado</text>`
+    + pts.map(p => `<circle cx="${p.cx}" cy="${p.cy}" r="${norm(p.nome) === FILTRO.forn ? 8 : 5.5}" class="pt ${p.cl}${norm(p.nome) === FILTRO.forn ? ' sel' : ''}" data-forn="${esc(p.nome)}" tabindex="0"><title>${esc(p.nome)}: ${p.total} divergências · ${NOME_METRICA[METRICA]} médio por chamado ${hh(p.t.media)} (${p.t.n} resolvidos). Clique para ver só este fornecedor.</title></circle>`).join('')
+    + rotulos + '</svg>'
+    + '<aside class="disp-lista"><h3>Precisam de atenção</h3>' + (atencao.length ? atencao.slice(0, 6).map((p, i) => `<button type="button" class="disp-item" data-forn="${esc(p.nome)}" title="Ver só este fornecedor">`
+      + `<span class="disp-n">${i + 1}</span><span class="disp-nome">${esc(p.nome)}</span><span class="disp-det">${p.total} div. · ${hh(p.t.media)} por chamado</span></button>`).join('')
+      : '<p class="vazio">Nenhum fornecedor com muitas divergências e tempo alto ao mesmo tempo.</p>') + '</aside></div>'
+    + `<p class="vazio legenda-mini">Cada ponto é um fornecedor. As linhas tracejadas são as medianas (o meio do grupo): à direita, mais divergências; acima, mais tempo por chamado. Mostrando ${pts.length} fornecedores com ${min} ou mais divergências`
+    + (ocultos ? ` (${ocultos} com menos ficaram de fora)` : '') + `. Tempo: ${NOME_METRICA[METRICA]}. Passe o mouse num ponto para ver o fornecedor.</p>`;
 }
 function desenharFornecedorDetalhe(dv){ // com um fornecedor filtrado: desempenho dele por categoria
   const ativo = !!FILTRO.forn; $('painelFornDet').classList.toggle('hidden', !ativo); if(!ativo) return;
@@ -1304,6 +1327,11 @@ function desenharResponsaveis(){
   const E = CONFIG.EMAIL; $('admResp').innerHTML = `Sempre em cópia (ADM): <b>${esc(E.adm || 'não configurado')}</b> · ADM Tributária (divergências tributárias): <b>${esc(E.admTributaria || 'não configurado')}</b>`
     + (!E.adm || !E.admTributaria ? ' <span class="txt-alerta">Preencha em EMAIL, no CONFIG do script.js.</span>' : '');
 }
+function duracaoTexto(h){ // duração em texto para o e-mail: "45 min", "2h30", "1 dia e 3h20"
+  const m = Math.round(h * 60); if(m < 60) return m + ' min';
+  const dias = Math.floor(m / 1440), r = m % 1440, hr = Math.floor(r / 60), mi = r % 60, t = r ? hr + 'h' + (mi ? String(mi).padStart(2, '0') : '') : '';
+  return dias ? dias + (dias === 1 ? ' dia' : ' dias') + (t ? ' e ' + t : '') : t;
+}
 function montarEmail(d){ // destinatários, assunto e texto padrão do pedido de prioridade
   const E = CONFIG.EMAIL, agora = new Date(), r = d.categoria !== SEM_CATEGORIA ? responsavelDe(d.categoria) : null, avisos = [];
   const para = [...new Set([...emailsDe(r?.assistente.email), ...emailsDe(r?.comprador.email)])];
@@ -1315,15 +1343,14 @@ function montarEmail(d){ // destinatários, assunto e texto padrão do pedido de
   if(d.tipo === 'tri' && !E.admTributaria) avisos.push('O e-mail da ADM Tributária não está configurado (EMAIL no CONFIG).');
   if(!d.chamado) avisos.push('A NF está sem Nº do chamado: digite o número na Base detalhada antes de enviar.');
   const ini = inicioPrazo(d), fimPatio = d.liberacao || d.resolucao || agora; // pátio: da chegada até a liberação do veículo (ou agora)
-  const tDiv = ini ? hh((agora - ini) / 36e5) + ` (desde ${dataHoraBR(ini)})` : 'não informado';
-  const tPatio = d.chegada ? hh(Math.max(0, fimPatio - d.chegada) / 36e5) + ` (chegada às ${dataHoraBR(d.chegada)})` : 'não informado na planilha';
-  if(!d.chegada) avisos.push('A planilha não trouxe a chegada do veículo: o tempo de pátio sai como "não informado".');
-  const assunto = `PRIORIDADE | Chamado ${d.chamado || 's/ nº'} | NF ${d.nf} | ${d.categoria === SEM_CATEGORIA ? 'sem categoria' : d.categoria} | ${d.fornecedor}`;
-  const corpo = ['Prezados,', '', `Solicitamos PRIORIDADE na tratativa do chamado abaixo, que segue com divergência ${NOME_TIPO[d.tipo].toLowerCase()}:`, '',
-    `• Nº do chamado: ${d.chamado || 'não informado'}`, `• NF: ${d.nf || 'não informada'}`, `• Fornecedor: ${d.fornecedor}`,
-    `• Categoria: ${d.categoria === SEM_CATEGORIA ? 'não informada' : d.categoria}`, `• Divergência: ${d.descricao || NOME_TIPO[d.tipo]}`,
-    `• Tempo total em divergência: ${tDiv}`, `• Tempo de espera do motorista no pátio: ${tPatio}`, `• Senha: ${d.senha} · CD ${nomeDoCD(d.cdCod) || d.cd}`, '',
-    `Pedimos prioridade na análise e retorno para darmos andamento ao recebimento. Sem retorno em até ${CONFIG.PRAZO_RECUSA_MIN} minutos, a NF poderá ser recusada.`, '', 'Atenciosamente,'].join('\n');
+  const tDiv = ini ? duracaoTexto((agora - ini) / 36e5) : '', tPatio = d.chegada ? duracaoTexto(Math.max(0, fimPatio - d.chegada) / 36e5) : '';
+  if(!d.chegada) avisos.push('A planilha não trouxe a chegada do veículo (DATA/HORA CHEG): o e-mail sai sem o tempo de espera no pátio.');
+  if(!ini) avisos.push('A NF não tem horário de início da divergência: o e-mail sai sem o tempo em divergência.');
+  const tipo = d.tipo === 'nd' ? 'de divergência' : 'de divergência ' + NOME_TIPO[d.tipo].toLowerCase();
+  const assunto = `Chamado ${d.chamado || 's/ nº'} | ${nomeForn(d)}`;
+  const corpo = ['Prezados,', '',
+    `Estamos com este chamado ${tipo} em aberto (${d.chamado ? 'nº ' + d.chamado : 'sem número de chamado'})${tDiv ? ' há ' + tDiv : ''}, com o motorista aguardando no pátio${tPatio ? ' há cerca de ' + tPatio : ''}.`, '',
+    'Pedimos prioridade na análise e retorno para darmos andamento ao recebimento. Caso não haja retorno, seguiremos com a recusa da nota.'].join('\n');
   return { para: para.join('; '), cc: cc.join('; '), assunto, corpo, avisos };
 }
 let EMAIL_ATUAL = null; // NF do e-mail aberto na prévia
