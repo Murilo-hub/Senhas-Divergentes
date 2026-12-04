@@ -84,6 +84,11 @@ const CONFIG = {
   ],
   // Categoria pelo fornecedor: parte do nome do fornecedor : categoria.
   // Vale para as NFs sem categoria na planilha e sem escolha manual. As regras criadas na aba Categorias somam-se a estas.
+  // Fornecedores que são o mesmo mas que nenhuma regra automática une (nomes realmente diferentes). Pares: ['nome 1', 'nome 2'].
+  // Também dá para unir pela aba Categorias (fica no banco, para o time todo).
+  FORNECEDOR_UNIR: [
+    ['ITAMBE COM', 'ITAMBE MINAS']
+  ],
   FORNECEDOR_CATEGORIA: {
     // exemplo: 'NOME DO FORNECEDOR': 'LÍQUIDA 4 – CERVEJA, CIGARROS',
   },
@@ -754,18 +759,76 @@ function categoriaAutomatica(d){
   if(h) return { cat: h.cat, origem: 'historico', conf: h.share * Math.min(1, h.total / 3), det: hDet };
   return null;
 }
-// Fornecedores com nomes quase iguais ("AMBEV" e "AMBEV S.A", "MARS" e "MARS DISTRIBUIDORA") são o mesmo:
-// a chave é o nome sem LTDA, S.A., DISTRIBUIDORA etc. (PALAVRAS_EMPRESA no CONFIG) e o nome mostrado é a grafia mais usada.
-let FORN_CANON = new Map();
+/* ===== Fornecedores unificados =====
+   Nomes diferentes do mesmo fornecedor viram um só. Automático, em 3 regras:
+   1) mesmo nome sem LTDA, S.A., DISTRIBUIDORA etc. (PALAVRAS_EMPRESA) e sem espaços: "AMBEV" = "AMBEV S.A"; "GOIAS MINAS IND" = "GOIASMINAS INDUSTRIA";
+   2) nome cortado pelo sistema: "LACTALIS" = "LACTALIS DO BR COM IMP E EXP LATIC LTDA", mas só se houver UM único fornecedor que começa assim;
+   3) abreviação e 1 letra trocada nas palavras: "BLUE BEVARAGES" = "BLUE BEVERAGES ENVASADORA" (a 1ª palavra tem de ser igual ou ter só 1 letra trocada).
+   Além disso: uniões manuais (aba Categorias e FORNECEDOR_UNIR no CONFIG) e "separados" (nomes que não devem ser unidos automaticamente). */
+const CHAVE_UNIOES = 'painel-senhas-fornecedores';
+let UNIOES = (() => { try{ const u = JSON.parse(localStorage.getItem(CHAVE_UNIOES) || 'null'); return u && Array.isArray(u.manuais) ? u : { manuais: [], separados: [] }; } catch(e){ return { manuais: [], separados: [] }; } })();
+const FORMA_JURIDICA = new Set(['ltda', 'sa', 's', 'a', 'me', 'epp', 'eireli', 'cia', 'ltd', 'inc']);
+const tokensForn = f => norm(f).replace(/^\d+\s+/, '').split(' ').filter(t => t && !FORMA_JURIDICA.has(t));
+function umaLetra(a, b){ // a e b diferem em no máximo 1 letra (trocada, a mais ou a menos)
+  if(a === b) return true; const la = a.length, lb = b.length; if(Math.abs(la - lb) > 1) return false;
+  let i = 0, j = 0, dif = 0;
+  while(i < la && j < lb){ if(a[i] === b[j]){ i++; j++; continue; } if(++dif > 1) return false; if(la > lb) i++; else if(lb > la) j++; else { i++; j++; } }
+  return dif + (la - i) + (lb - j) <= 1;
+}
+const palavraIgual = (a, b, primeira) => a === b || (Math.min(a.length, b.length) >= 5 && umaLetra(a, b))
+  || (!primeira && Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a))); // abreviação ("ind" = "industria"), menos na 1ª palavra
+const comecaCom = (curto, longo) => curto.length > 0 && curto.length <= longo.length && curto.every((t, i) => palavraIgual(t, longo[i], i === 0));
+let FORN_GRUPO = new Map(), FORN_INFO = []; // nome da planilha -> nome mostrado; grupos com mais de um nome (para a aba Categorias)
 function unificarFornecedores(){
-  const grafias = new Map();
-  for(const d of new Set([...DADOS, ...HIST.values()])){ const k = nucleo(d.fornecedor), f = String(d.fornecedor || '').trim(); if(!k || !f) continue;
-    if(!grafias.has(k)) grafias.set(k, new Map()); const m = grafias.get(k); m.set(f, (m.get(f) || 0) + 1); }
-  FORN_CANON = new Map([...grafias].map(([k, m]) => [k, [...m].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0]]));
-  for(const d of new Set([...DADOS, ...HIST.values()])) d.forn = FORN_CANON.get(nucleo(d.fornecedor)) || d.fornecedor;
+  const cont = new Map(), todos = new Set([...DADOS, ...HIST.values()]);
+  for(const d of todos){ const f = String(d.fornecedor || '').trim(); if(f) cont.set(f, (cont.get(f) || 0) + 1); }
+  const nomes = [...cont.keys()], pai = nomes.map((_, i) => i), manual = new Set(), pos = new Map(nomes.map((n, i) => [norm(n), i]));
+  const raiz = i => { while(pai[i] !== i){ pai[i] = pai[pai[i]]; i = pai[i]; } return i; };
+  const unir = (a, b) => { a = raiz(a); b = raiz(b); if(a !== b) pai[b] = a; };
+  const separados = new Set((UNIOES.separados || []).map(norm)), auto = i => !separados.has(norm(nomes[i]));
+  // 1) mesmo nome sem palavras genéricas e sem espaços
+  const porChave = new Map();
+  nomes.forEach((n, i) => { if(!auto(i)) return; const k = nucleo(n).replace(/ /g, ''); if(!k) return; if(porChave.has(k)) unir(porChave.get(k), i); else porChave.set(k, i); });
+  // 2) e 3) nome cortado, abreviado ou com 1 letra trocada: une só quando há um único fornecedor candidato
+  const toks = nomes.map(tokensForn), balde = new Map();
+  toks.forEach((t, i) => { if(!t.length || !auto(i)) return; const k = t[0].slice(0, 3); if(!balde.has(k)) balde.set(k, []); balde.get(k).push(i); });
+  [...toks.keys()].sort((a, b) => toks[b].length - toks[a].length).forEach(i => { const t = toks[i]; if(!t.length || !auto(i)) return; // os mais longos primeiro
+    const cands = (balde.get(t[0].slice(0, 3)) || []).filter(j => j !== i && toks[j].length >= t.length && comecaCom(t, toks[j]));
+    const grupos = new Set(cands.map(raiz)); grupos.delete(raiz(i));
+    if(grupos.size === 1) unir(i, cands.find(j => raiz(j) === [...grupos][0])); });
+  // 4) uniões manuais e fixas
+  for(const [a, b] of [...CONFIG.FORNECEDOR_UNIR, ...(UNIOES.manuais || [])]){ const ia = pos.get(norm(a)), ib = pos.get(norm(b));
+    if(ia != null && ib != null){ unir(ia, ib); manual.add(raiz(ia)); } }
+  // nome mostrado: a grafia mais usada (empate: a mais completa)
+  const grupos = new Map(); nomes.forEach((n, i) => { const r = raiz(i); if(!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(n); });
+  FORN_GRUPO = new Map(); FORN_INFO = [];
+  for(const [r, l] of grupos){ const nome = [...l].sort((a, b) => cont.get(b) - cont.get(a) || b.length - a.length)[0];
+    for(const n of l) FORN_GRUPO.set(n, nome);
+    if(l.length > 1) FORN_INFO.push({ nome, variantes: l.map(n => ({ n, qtd: cont.get(n) })).sort((a, b) => b.qtd - a.qtd), manual: [...manual].some(m => raiz(m) === raiz(r)) }); }
+  for(const d of todos) d.forn = FORN_GRUPO.get(String(d.fornecedor || '').trim()) || d.fornecedor;
 }
 const nomeForn = d => d.forn || d.fornecedor; // nome do fornecedor já unificado
-const variantesForn = nome => { const k = nucleo(nome), v = new Set(); for(const d of new Set([...DADOS, ...HIST.values()])) if(nucleo(d.fornecedor) === k) v.add(d.fornecedor); return [...v]; };
+const variantesForn = nome => FORN_INFO.find(g => g.nome === nome)?.variantes.map(v => v.n) || [nome];
+function salvarUnioes(){ // guarda neste navegador e no banco (para o time todo) e recalcula
+  try{ localStorage.setItem(CHAVE_UNIOES, JSON.stringify(UNIOES)); } catch(e){}
+  if(BANCO.ok) enviarConfiguracao('fornecedores', UNIOES).catch(e => falhaBanco(e, true));
+  CAT_SUJO = true; redesenhar();
+}
+function unirManual(a, b){ a = String(a || '').trim(); b = String(b || '').trim(); if(!a || !b || norm(a) === norm(b)) return false;
+  UNIOES.manuais = (UNIOES.manuais || []).concat([[a, b]]); UNIOES.separados = (UNIOES.separados || []).filter(x => ![a, b].map(norm).includes(norm(x))); salvarUnioes(); return true; }
+function separarNome(n){ // tira este nome das uniões automáticas e das manuais
+  UNIOES.separados = [...new Set([...(UNIOES.separados || []), n])]; UNIOES.manuais = (UNIOES.manuais || []).filter(([a, b]) => norm(a) !== norm(n) && norm(b) !== norm(n)); salvarUnioes(); }
+function desenharUnioes(){
+  const brutos = [...new Set([...DADOS, ...HIST.values()].map(d => String(d.fornecedor || '').trim()).filter(Boolean))].sort();
+  $('listaFornBrutos').innerHTML = brutos.map(f => `<option value="${esc(f)}">`).join('');
+  const total = FORN_INFO.reduce((a, g) => a + g.variantes.length, 0);
+  $('resumoUnidos').textContent = FORN_INFO.length ? `${total} nomes diferentes foram unidos em ${FORN_INFO.length} ${FORN_INFO.length === 1 ? 'fornecedor' : 'fornecedores'}.` : 'Nenhum fornecedor com nomes diferentes nas senhas carregadas.';
+  $('corpoUnidos').innerHTML = FORN_INFO.sort((a, b) => a.nome.localeCompare(b.nome)).map(g => `<tr><td><b>${esc(g.nome)}</b></td><td>`
+    + g.variantes.map(v => `<span class="chip-forn">${esc(v.n)} <small>(${v.qtd})</small> <button type="button" class="link" data-separar="${esc(v.n)}" title="Não unir este nome com os outros">separar</button></span>`).join('')
+    + `</td><td><span class="vazio">${g.manual ? 'Manual' : 'Automático'}</span></td></tr>`).join('') || '<tr><td colspan="3" class="vazio">—</td></tr>';
+  const sep = UNIOES.separados || [];
+  $('separadosForn').innerHTML = sep.length ? 'Não unidos automaticamente: ' + sep.map(n => `<span class="chip-forn">${esc(n)} <button type="button" class="link" data-reunir="${esc(n)}">voltar a unir</button></span>`).join('') : '';
+}
 function recalcularCategorias(){ unificarFornecedores(); montarHistoricoCategorias(); for(const d of DADOS) aplicar(d); for(const d of HIST.values()) aplicar(d); CAT_SUJO = false; }
 function salvarRegra(forn, cat, origem){ // cria ou troca a regra deste fornecedor (cat vazio = remove)
   const k = norm(forn); if(!k) return; let r = REGRAS.find(x => norm(x.forn) === k);
@@ -932,7 +995,9 @@ async function abrirBancoSupabase(){ // depois do login (ou com o login guardado
     if(juntarRegras(regras.map(r => r.dados))) CACHE_FORN.clear(); anotar('regras', regras);
     if(prod[0]){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); }
     else if(PRODUTOS.total) await enviarProdutos(); // arquivo de produtos que só estava neste navegador vai para o banco
-    if(!(await buscarConfiguracoes(true)) && RESPONSAVEIS.lista.length && !BANCO.semConfig) await enviarConfiguracao('responsaveis', RESPONSAVEIS); // responsáveis que só estavam aqui
+    if(!(await buscarConfiguracoes(true)) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
+      if(RESPONSAVEIS.lista.length) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
+      if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); } // responsáveis que só estavam aqui
     BANCO.ok = true; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
     if(BASE_REAL) juntarBase(DADOS, DADOS.outras); // a base que já estava aberta entra no histórico
     CAT_SUJO = true; // fornecedores unificados e categorias consideram o histórico do banco
@@ -968,7 +1033,8 @@ async function buscarConfiguracoes(tudo){ // traz as configurações do time; se
   if(BANCO.semConfig && !tudo) return 0;
   try{ const l = await sb(`/rest/v1/configuracoes?select=chave,valor,alterado${tudo ? '' : desde('configuracoes')}`); let mudou = 0;
     for(const c of l){ if(!tudo && c.alterado <= BANCO.ult.configuracoes) continue;
-      if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; } }
+      if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; }
+      if(c.chave === 'fornecedores' && Array.isArray(c.valor?.manuais)){ UNIOES = c.valor; try{ localStorage.setItem(CHAVE_UNIOES, JSON.stringify(UNIOES)); } catch(e){} CAT_SUJO = true; mudou++; } }
     anotar('configuracoes', l); BANCO.semConfig = false; return mudou; }
   catch(e){ if(e.codigo === 'PGRST205' || e.codigo === '42P01' || e.status === 404){ BANCO.semConfig = true; return 0; } throw e; }
 }
@@ -996,7 +1062,7 @@ async function buscarNovidades(){ // traz o que os colegas gravaram desde a últ
   } catch(e){ falhaBanco(e, true); }
 }
 function redesenharSemAtrapalhar(){ // redesenha, mas não mexe na tabela enquanto alguém digita ou escolhe algo nela
-  CAT_SUJO = true; recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias(); desenharResponsaveis();
+  CAT_SUJO = true; recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias(); desenharResponsaveis(); desenharUnioes();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }
 function explicarErroBanco(e){ // traduz os erros para o que a pessoa pode fazer
@@ -1070,7 +1136,7 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
 }
 
 /* ===== 4) DESENHO DA TELA ===== */
-function redesenhar(){ if(CAT_SUJO) recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); desenharResponsaveis(); }
+function redesenhar(){ if(CAT_SUJO) recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); desenharResponsaveis(); desenharUnioes(); }
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
     <div class="tr"><div class="fl ${cls}" style="width:${max ? valor / max * 100 : 0}%"></div></div>${extra || ''}</div>`;
@@ -1556,6 +1622,9 @@ $('emCopiar').onclick = copiarEmail;
 $('emSoMarcar').onclick = () => { if(EMAIL_ATUAL) marcarPrioridade(EMAIL_ATUAL); $('dlgEmail').close(); };
 $('emCancelar').onclick = () => $('dlgEmail').close();
 $('btnResp').onclick = () => $('arqResp').click();
+$('formUnir').onsubmit = e => { e.preventDefault(); if(unirManual($('unirA').value, $('unirB').value)){ $('unirA').value = $('unirB').value = ''; } };
+$('corpoUnidos').onclick = e => { const b = e.target.closest('[data-separar]'); if(b) separarNome(b.dataset.separar); };
+$('separadosForn').onclick = e => { const b = e.target.closest('[data-reunir]'); if(b){ UNIOES.separados = UNIOES.separados.filter(x => x !== b.dataset.reunir); salvarUnioes(); } };
 $('arqResp').onchange = e => { if(e.target.files[0]) carregarResponsaveis(e.target.files[0]); e.target.value = ''; };
 setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém estiver digitando nela)
   if(!todas().length) return; novoCiclo(); desenharPainel();
