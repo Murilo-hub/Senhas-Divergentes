@@ -185,6 +185,20 @@
     <div class="tab-wrap" style="max-height:300px"><table class="tab-simples"><thead><tr><th>Categoria</th><th>Assistente</th><th>Comprador</th></tr></thead><tbody id="corpoResp"></tbody></table></div>
   </div>
   <div class="painel">
+    <h2>Fornecedores unificados</h2>
+    <p class="vazio">O mesmo fornecedor às vezes aparece com nomes diferentes nas senhas (ex.: "LACTALIS" e "LACTALIS DO BR COM IMP E EXP LATIC LTDA", "BLUE BEVARAGES" e "BLUE BEVERAGES ENVASADORA LTDA"). O painel une esses nomes sozinho e mostra um só em todo o dashboard. Se faltar unir algum, una abaixo; se unir errado, clique em <b>separar</b> no nome. Fica no banco, para o time todo.</p>
+    <form class="bar form-regra" id="formUnir">
+      <input id="unirA" type="text" list="listaFornBrutos" placeholder="Fornecedor" required>
+      <span class="vazio">é o mesmo fornecedor que</span>
+      <input id="unirB" type="text" list="listaFornBrutos" placeholder="Fornecedor" required>
+      <datalist id="listaFornBrutos"></datalist>
+      <button type="submit" class="primario">Unir</button>
+    </form>
+    <p class="vazio" id="resumoUnidos"></p>
+    <div class="tab-wrap" style="max-height:360px"><table class="tab-simples"><thead><tr><th>Nome mostrado</th><th>Nomes nas senhas (quantidade)</th><th>Como</th></tr></thead><tbody id="corpoUnidos"></tbody></table></div>
+    <p class="vazio mini" id="separadosForn"></p>
+  </div>
+  <div class="painel">
     <h2>Regras por fornecedor</h2>
     <p class="vazio">Para fornecedores que não estão no arquivo de produtos: quando o nome do fornecedor contém o texto da regra, a NF recebe a categoria. A primeira categoria escolhida na Base detalhada para um fornecedor sem regra vira uma regra aprendida.</p>
     <form class="bar form-regra" id="formRegra">
