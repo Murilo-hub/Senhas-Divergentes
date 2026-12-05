@@ -164,6 +164,12 @@
 <!-- ===== ABA: CATEGORIAS AUTOMÁTICAS ===== -->
 <section id="aba-categorias" class="hidden">
   <div class="painel">
+    <h2>Programação de agendas (itens por senha)</h2>
+    <p class="vazio">Carregue a planilha <b>Programação de agendas</b> pelo mesmo botão <b>Carregar planilha</b>: o painel reconhece pelo cabeçalho (SENHA, PEDIDO, COD. PRODUTO, CATEGORIA). Com ela, a categoria de cada senha divergente passa a sair dos <b>itens da própria senha</b> (ou do mesmo pedido), a forma mais precisa. O painel também aprende o que cada fornecedor costuma entregar e usa isso nas senhas que não estão em nenhuma programação. Itens cancelados e de lojas que não são os CDs ficam de fora. Fica no banco, para o time todo; pode carregar uma programação por dia, elas se somam.</p>
+    <p class="vazio" id="resumoProg"></p>
+    <p class="erro" id="avisoProg"></p>
+  </div>
+  <div class="painel">
     <h2>Cadastro de produtos</h2>
     <p class="vazio">Arquivo Excel ou CSV dos produtos (PLU) com <b>Fornecedor</b> e <b>Categoria</b>. Ao carregar, cada NF sem categoria recebe automaticamente a categoria mais comum dos produtos daquele fornecedor. O nome é comparado sem LTDA, S.A., COMÉRCIO, DISTRIBUIDORA etc., e pelo CNPJ quando as duas planilhas têm essa coluna. Você continua podendo trocar a categoria na Base detalhada.</p>
     <div class="bar"><label><input type="file" id="arqProdutos" accept=".csv,.xlsx,.xlsm,.xls,.htm,.html" class="hidden"><button id="btnProdutos" type="button">Carregar arquivo de produtos</button></label>
@@ -236,6 +242,7 @@
           <li>A coluna <b>Senha / NF</b> mostra a senha e o número da NF embaixo. A coluna <b>Fornecedor / Tipo</b> mostra o fornecedor e, embaixo, se a divergência é comercial ou tributária (passe o mouse para ver o texto da divergência).</li>
           <li>Mudou por engano? Escolha outro status. Voltar para Chamado aberto ou Sem chamado reabre a NF.</li>
           <li>Na coluna <b>Categoria</b>, abra a lista e escolha a categoria da NF. As opções vêm do arquivo de PLUs (aba Categorias), sem a descrição entre parênteses ("Bazar2 (Faça você mesmo)" aparece como <b>Bazar2</b>), agrupadas pelo nome sem o número (Bazar, DPH, Líquida...). A mesma categoria escrita de jeitos diferentes no arquivo ("BAZAR2", "Bazar2") vira uma só. A escolha é salva na hora e entra nos rankings do Painel. Para tirar a categoria, escolha <b>Escolha a categoria…</b> no topo da lista.</li>
+          <li>A categoria automática segue esta ordem: <b>itens da senha</b> na programação de agendas &gt; itens do <b>mesmo pedido</b> &gt; o que o time escolheu para o fornecedor (quando é quase sempre a mesma) &gt; o que o fornecedor costuma entregar nas programações &gt; arquivo de PLUs &gt; regras. O ícone ao lado da categoria mostra de onde ela veio e a confiança. Uma escolha feita à mão sempre vale mais.</li>
           <li>Se a planilha já trouxer uma categoria que não está na lista, ela aparece no grupo <b>Da planilha</b> e pode ser trocada por uma da lista.</li>
           <li>Dica: digite o nome do fornecedor na busca para ver só as senhas dele e achar as que estão em destaque.</li>
           <li>Caixa cinza, que não deixa clicar: a data de resolução já veio da planilha (coluna <code>FIM DIV COM</code> ou <code>FIM DIV TRIB</code>) e só pode ser mudada lá.</li>
