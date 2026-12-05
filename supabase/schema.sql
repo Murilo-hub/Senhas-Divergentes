@@ -117,3 +117,30 @@ create policy "time altera" on public.configuracoes for update to authenticated 
 
 revoke all on public.configuracoes from anon;
 grant select, insert, update on public.configuracoes to authenticated;
+
+-- =====================================================================
+-- Programação de agendas: resumo dos itens (categorias) de cada senha.
+-- Adicionado depois: se você já tinha rodado este arquivo antes, rode-o de novo (nada é apagado).
+-- =====================================================================
+create table if not exists public.programacao (
+  senha        text primary key,
+  dados        jsonb not null,                  -- { s, d, cd, f, p: [pedidos], c: { categoria: itens }, n }
+  alterado     timestamptz not null default now(),
+  alterado_por text
+);
+
+drop trigger if exists carimbo on public.programacao;
+create trigger carimbo before insert or update on public.programacao
+  for each row execute function public.carimbar_alteracao();
+create index if not exists programacao_alterado on public.programacao (alterado);
+
+alter table public.programacao enable row level security;
+drop policy if exists "time le"     on public.programacao;
+drop policy if exists "time inclui" on public.programacao;
+drop policy if exists "time altera" on public.programacao;
+create policy "time le"     on public.programacao for select to authenticated using (true);
+create policy "time inclui" on public.programacao for insert to authenticated with check (true);
+create policy "time altera" on public.programacao for update to authenticated using (true) with check (true);
+
+revoke all on public.programacao from anon;
+grant select, insert, update on public.programacao to authenticated;

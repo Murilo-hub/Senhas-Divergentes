@@ -175,7 +175,8 @@ const CONFIG = {
     setorRecusa:   ['setor recusa','setor da recusa'],
     motivoRecusa:  ['motivo recusa','motivo da recusa'],
     detalheRecusa: ['detalhe recusa','detalhe da recusa'],
-    pedidos:       ['pedidos c5','pedidos nf','pedidos','pedido']
+    pedidos:       ['pedidos c5','pedidos','pedido'],
+    pedidosNf:     ['pedidos nf']
   },
   OBRIGATORIAS: ['senha','agenda','cd','fornecedor'],
   // e pelo menos UMA coluna que mostre a divergência (texto, horários ou tempo de divergência, ou o STATUS)
@@ -357,7 +358,8 @@ function seletorTipo(d){ // lista de tipo, só para NFs em que a planilha não d
     + ['nd', 'com', 'tri'].map(v => `<option value="${v}"${v === d.tipo ? ' selected' : ''}>${v === 'nd' ? 'Escolha o tipo…' : NOME_TIPO[v]}</option>`).join('')
     + '</select>';
 }
-const ORIGEM_AUTO = { regra: 'pela regra do fornecedor', cadastro: 'pelo fornecedor no arquivo de produtos', historico: 'pelo histórico de escolhas do time' };
+const ORIGEM_AUTO = { regra: 'pela regra do fornecedor', cadastro: 'pelo fornecedor no arquivo de produtos', historico: 'pelo histórico de escolhas do time',
+  programacao: 'pelos itens da senha na programação', pedido: 'pelos itens do pedido na programação', aprendido: 'pelo que o fornecedor entrega (programações)' };
 const NOME_CONF = { alta: 'Confiança alta', media: 'Confiança média', baixa: 'Confiança baixa: conferir', manual: 'Escolhida na tela' };
 function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Base detalhada
   const atual = d.categoria === SEM_CATEGORIA ? '' : d.categoria, opc = o => `<option value="${esc(o)}"${o === atual ? ' selected' : ''}>${esc(o)}</option>`;
@@ -474,7 +476,7 @@ function montarRegistros(rows){ // converte linhas da planilha em objetos padron
       tipoArquivo: tipo, tipoPorColuna: !divValida && tipo !== 'nd', // tipoArquivo: o que a planilha disse ('nd' = nada)
       agenda: ag, inicio, resolucaoArquivo: re, descricao: divValida ? div : '', chegada: paraData(g('chegada')), liberacao: paraData(g('liberacao')),
       tempoDivContinuum: tCom + tTri || null, tipoRecusa, setorRecusa: txt('setorRecusa'), motivoRecusa: txt('motivoRecusa'), detalheRecusa: txt('detalheRecusa'),
-      pedidos: txt('pedidos'), teveDivergencia, cancelada });
+      pedidos: [txt('pedidos'), txt('pedidosNf')].filter(Boolean).join(' '), teveDivergencia, cancelada });
   }
 }
 function unirRepetidas(lista){ // mesma senha e NF em mais de uma linha: vira um registro só (o campo vazio é completado pela outra linha)
@@ -514,8 +516,10 @@ async function lerPlanilha(f, achar){ // linhas de um CSV, página HTML ou Excel
   return ler(wb.Sheets[wb.SheetNames[0]]);
 }
 async function carregarArquivo(f){
-  let regs;
-  try{ regs = montarRegistros(await lerPlanilha(f, acharCabecalho)); }
+  let regs, rows;
+  try{ rows = await lerPlanilha(f, r => acharCabecalho(r) || acharCabecalhoProg(r));
+    if(!acharCabecalho(rows) && acharCabecalhoProg(rows)) return await carregarProgramacao(rows, f.name); // é a programação de agendas
+    regs = montarRegistros(rows); }
   catch(e){ $('aviso').textContent = 'Não foi possível ler a planilha. ' + e.message; return; }
   try{ await definirDados(regs, 'Arquivo: ' + f.name, true); }
   catch(e){ console.error(e); $('aviso').textContent = 'A planilha foi lida, mas houve um erro ao montar a tela: ' + e.message + '. Avise quem mantém o painel.'; }
@@ -645,12 +649,12 @@ const chaveCategoria = t => norm(limparCategoria(t)).replace(/\s+/g, '');
 let CANON = new Map(), CATS = null; // chave -> nome padrão; lista { grupo: [categorias] } (refeita quando o arquivo muda)
 function canonCategoria(t){ // nome padrão de uma categoria (o do arquivo de PLUs)
   if(!t) return '';
-  return PRODUTOS.total ? (CANON.get(chaveCategoria(t)) || limparCategoria(t)) : mapearCategoria(t);
+  return PRODUTOS.total || PROG.size ? (CANON.get(chaveCategoria(t)) || limparCategoria(t)) : mapearCategoria(t);
 }
 const grupoDaCategoria = c => (limparCategoria(c).replace(/\s*\d.*$/, '').trim() || c).toUpperCase(); // "Bazar2" -> "BAZAR"
 function listaCategorias(){ // { grupo: [categorias] }, em ordem alfabética (Bazar2 antes de Bazar10)
   if(CATS) return CATS;
-  if(!PRODUTOS.total) return CATS = CONFIG.CATEGORIAS;
+  if(!PRODUTOS.total && !PROG.size) return CATS = CONFIG.CATEGORIAS;
   const por = new Map(), ord = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
   for(const c of new Set(CANON.values())){ const g = grupoDaCategoria(c); if(!por.has(g)) por.set(g, []); por.get(g).push(c); }
   return CATS = Object.fromEntries([...por].sort((a, b) => ord(a[0], b[0])).map(([g, l]) => [g, l.sort(ord)]));
@@ -681,7 +685,7 @@ function indexarProdutos(nome, resumo){ // resumo: [fornecedor, categoria, cnpj,
   const porForn = new Map(), porCnpj = new Map(), grafias = new Map();
   for(const [, c, , n = 1] of resumo){ const l = limparCategoria(c), k = chaveCategoria(l); if(!k) continue; // grafia mais comum de cada categoria
     if(!grafias.has(k)) grafias.set(k, new Map()); grafias.get(k).set(l, (grafias.get(k).get(l) || 0) + n); }
-  CANON = new Map([...grafias].map(([k, m]) => [k, maisFrequente(m)])); CATS = null;
+  CANON = new Map([...grafias].map(([k, m]) => [k, maisFrequente(m)])); CATS = null; somarCategoriasProg();
   resumo = resumo.map(([fo, c, cnpj, n]) => [fo, CANON.get(chaveCategoria(c)) || '', cnpj, n]);
   const somar = (mapa, k, fo, cat, n) => { if(!mapa.has(k)) mapa.set(k, { nome: fo, cats: new Map() }); const m = mapa.get(k).cats; m.set(cat, (m.get(cat) || 0) + n); };
   let total = 0;
@@ -748,8 +752,10 @@ const pct = x => Math.round(x * 100) + '%';
 // 1) escolhas do time para o fornecedor (3 ou mais e 80% iguais); 2) produtos do fornecedor no arquivo de PLUs (confirmado ou não pelo histórico);
 // 3) regra do fornecedor; 4) histórico do time com poucas escolhas.
 function categoriaAutomatica(d){
+  const pg = categoriaPelaProgramacao(d); if(pg) return pg; // itens da senha (ou do pedido) na programação: a fonte mais precisa
   const h = historicoCategoria(d.fornecedor), c = categoriaDoCadastro(d.fornecedor, d.cnpj), hDet = h && `${h.top} de ${h.total} escolhas do time para este fornecedor`;
   if(h && h.total >= 3 && h.share >= CONFIG.CONFIANCA.alta) return { cat: h.cat, origem: 'historico', conf: h.share, det: hDet };
+  const ap = categoriaAprendida(d); if(ap && (!c?.cat || ap.conf >= c.share)) return ap; // o que o fornecedor entrega de fato (programações)
   if(c?.cat){ let conf = c.share, det = `${c.top} de ${c.total} produtos de ${c.nome} no arquivo de PLUs são desta categoria`;
     if(h && h.cat === c.cat){ conf = Math.min(.95, Math.max(conf, conf + .15 * h.share)); det += ' · confirmado pelo histórico do time'; }
     else if(h) det += ` · o time já escolheu ${h.cat} ${h.top} vez(es)`;
@@ -759,6 +765,112 @@ function categoriaAutomatica(d){
   if(h) return { cat: h.cat, origem: 'historico', conf: h.share * Math.min(1, h.total / 3), det: hDet };
   return null;
 }
+/* ===== PROGRAMAÇÃO DE AGENDAS: os itens (PLUs) de cada senha =====
+   A planilha "Programação de agendas" traz, item a item, a SENHA, o PEDIDO, o COD. PRODUTO e a CATEGORIA.
+   O painel guarda um resumo por senha (quantos itens de cada categoria) e aprende com ele:
+   - a categoria da divergência pelos itens da própria senha (a fonte mais precisa);
+   - pelo PEDIDO (o Continuum traz PEDIDOS C5/NF), quando a senha não está na programação;
+   - o que cada fornecedor costuma entregar (categorias e proporção), para senhas que não estão em nenhuma programação;
+   - o código do produto -> categoria, para completar itens que venham sem categoria. */
+const COLUNAS_PROG = {
+  loja: ['loja'], nomeLoja: ['nome da loja'], senha: ['senha'], agenda: ['data da agenda', 'data agenda'], fornecedor: ['fornecedor'],
+  pedido: ['pedido'], plu: ['cod produto', 'codigo produto', 'codigo do produto', 'plu', 'cod plu'], categoria: ['categoria'],
+  statusItem: ['status item'], statusSenha: ['status senha']
+};
+let PROG = new Map(), PROG_ULT = '';           // senha -> { s, d, cd, f, p: [pedidos], c: { categoria: itens }, n }; hora do servidor da última atualização recebida
+let PLU_APRENDIDO = new Map();                // código do produto -> categoria (aprendido das programações)
+let PED_CATS = new Map(), FORN_PROG = new Map(); // pedido -> categorias; fornecedor -> categorias (índices refeitos a cada mudança)
+function acharCabecalhoProg(rows){
+  for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
+    const cab = (rows[i] || []).map(norm), idx = {};
+    for(const [k, nomes] of Object.entries(COLUNAS_PROG)) idx[k] = nomes.map(norm).map(x => cab.indexOf(x)).find(x => x >= 0) ?? -1;
+    if(idx.senha >= 0 && idx.plu >= 0 && idx.categoria >= 0) return { linha: i, idx };
+  }
+  return null;
+}
+function lerProgramacao(rows){ // linhas da planilha -> resumo por senha (cada produto conta uma vez por senha)
+  const c = acharCabecalhoProg(rows), g = (r, k) => c.idx[k] < 0 ? '' : (r[c.idx[k]] ?? ''), por = new Map();
+  let itens = 0, cancelados = 0, foraCD = 0, semCat = 0;
+  for(const r of rows.slice(c.linha + 1)){
+    const senha = String(g(r, 'senha')).trim(); if(!senha) continue;
+    if(/cancel/.test(norm(g(r, 'statusItem'))) || /cancel/.test(norm(g(r, 'statusSenha')))){ cancelados++; continue; }
+    const cd = codigoDoCD(g(r, 'loja')) || codigoDoCD(g(r, 'nomeLoja')); if(!cd){ foraCD++; continue; }
+    const plu = codigo(g(r, 'plu')); let cat = limparCategoria(g(r, 'categoria'));
+    if(cat && plu) PLU_APRENDIDO.set(plu, cat); else if(!cat && plu) cat = PLU_APRENDIDO.get(plu) || '';
+    if(!cat){ semCat++; continue; }
+    let p = por.get(senha);
+    if(!p){ const ag = paraData(g(r, 'agenda')); p = { s: senha, d: ag ? ag.toISOString() : null, cd, f: String(g(r, 'fornecedor')).trim(), p: [], c: {}, _plus: new Set() }; por.set(senha, p); }
+    const ped = String(g(r, 'pedido')).replace(/\D/g, '').replace(/^0+/, ''); if(ped && !p.p.includes(ped)) p.p.push(ped);
+    if(plu){ if(p._plus.has(plu)) continue; p._plus.add(plu); }
+    p.c[cat] = (p.c[cat] || 0) + 1; itens++;
+  }
+  const lista = [...por.values()].map(({ _plus, ...x }) => ({ ...x, n: Object.values(x.c).reduce((a, b) => a + b, 0) }));
+  return { lista, itens, cancelados, foraCD, semCat };
+}
+const somaCats = (m, c, peso = 1) => { for(const [k, n] of Object.entries(c)){ const cat = canonCategoria(k) || k; m.set(cat, (m.get(cat) || 0) + n * peso); } return m; };
+function indexarProgramacao(){ // refaz os índices por pedido e por fornecedor e inclui as categorias da programação na lista
+  PED_CATS = new Map(); FORN_PROG = new Map();
+  for(const p of PROG.values()){
+    for(const ped of p.p || []){ if(!PED_CATS.has(ped)) PED_CATS.set(ped, new Map()); somaCats(PED_CATS.get(ped), p.c); }
+    const k = nucleo(p.f); if(k){ if(!FORN_PROG.has(k)) FORN_PROG.set(k, { nome: p.f, cats: new Map(), senhas: 0 }); const x = FORN_PROG.get(k); somaCats(x.cats, p.c); x.senhas++; } }
+  somarCategoriasProg(); CACHE_FORN.clear(); CAT_SUJO = true;
+}
+function somarCategoriasProg(){ // categorias que só aparecem na programação entram na lista de categorias do painel
+  let novas = 0;
+  for(const p of PROG.values()) for(const k of Object.keys(p.c)){ const ch = chaveCategoria(k); if(ch && !CANON.has(ch)){ CANON.set(ch, limparCategoria(k)); novas++; } }
+  if(novas) CATS = null;
+}
+const divisaoTxt = m => [...m].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${Math.round(n)} ${c}`).join(' · ');
+function categoriaPelaProgramacao(d){ // 1) itens da própria senha; 2) itens do mesmo pedido
+  const ps = PROG.get(String(d.senha || '').trim());
+  if(ps){ const m = somaCats(new Map(), ps.c), x = distribuicao(m);
+    if(x) return { cat: x.cat, origem: 'programacao', conf: x.share, det: `${x.top} de ${x.total} itens da senha na programação são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') }; }
+  const peds = [...new Set((String(d.pedidos || '').match(/\d{5,}/g) || []).map(x => x.replace(/^0+/, '')))], m = new Map();
+  for(const ped of peds){ const c = PED_CATS.get(ped); if(c) for(const [k, n] of c) m.set(k, (m.get(k) || 0) + n); }
+  const x = distribuicao(m);
+  return x ? { cat: x.cat, origem: 'pedido', conf: x.share * .95, det: `${x.top} de ${x.total} itens do pedido ${peds.join(', ')} na programação são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') } : null;
+}
+function categoriaAprendida(d){ // o que o fornecedor costuma entregar, pelas programações carregadas
+  const e = FORN_PROG.get(nucleo(d.fornecedor)) || FORN_PROG.get(nucleo(nomeForn(d))); if(!e) return null;
+  const x = distribuicao(e.cats); if(!x || x.total < 3) return null;
+  return { cat: x.cat, origem: 'aprendido', conf: Math.min(.95, x.share), det: `${x.top} de ${x.total} itens que ${e.nome} entregou em ${e.senhas} ${e.senhas === 1 ? 'senha' : 'senhas'} das programações` + (x.share < 1 ? ` (${divisaoTxt(e.cats)})` : '') };
+}
+async function salvarProgLocal(){ await idbGravar('programacao', { url: CONFIG.SUPABASE.url, ult: PROG_ULT, lista: [...PROG.values()], plu: [...PLU_APRENDIDO] }); }
+async function carregarProgramacao(rows, nome){
+  const r = lerProgramacao(rows);
+  if(!r.lista.length){ $('aviso').textContent = `Programação ${nome}: nenhuma senha dos CDs ${nomesCDs()} com item e categoria` + (r.cancelados ? ` (${r.cancelados} itens cancelados ignorados)` : '') + '.'; return; }
+  for(const p of r.lista) PROG.set(p.s, p);
+  indexarProgramacao(); await salvarProgLocal();
+  redesenhar();
+  const comItens = [...new Set([...DADOS, ...HIST.values()])].filter(d => d.categoriaOrigem === 'programacao' || d.categoriaOrigem === 'pedido').length;
+  $('aviso').textContent = `Programação ${nome}: ${r.lista.length} ${r.lista.length === 1 ? 'senha' : 'senhas'}, ${r.itens} itens`
+    + (r.cancelados ? ` · ${r.cancelados} itens cancelados ignorados` : '') + (r.foraCD ? ` · ${r.foraCD} itens de outros CDs ignorados` : '') + (r.semCat ? ` · ${r.semCat} itens sem categoria` : '')
+    + ` · ${comItens} ${comItens === 1 ? 'NF com divergência tem' : 'NFs com divergência têm'} agora a categoria pelos itens da senha ou do pedido.`;
+  if(BANCO.ok) await enviarProgramacao(r.lista);
+}
+async function enviarProgramacao(lista){ // grava os resumos no banco (em lotes); sem a tabela, fica só neste navegador
+  if(!BANCO.ok || BANCO.semProg) return;
+  try{ for(let i = 0; i < lista.length; i += 500) await sb('/rest/v1/programacao?on_conflict=senha', { metodo: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', corpo: lista.slice(i, i + 500).map(p => ({ senha: p.s, dados: p })) }); }
+  catch(e){ if(e.codigo === 'PGRST205' || e.codigo === '42P01' || e.status === 404){ BANCO.semProg = true; desenharProgramacao(); } else falhaBanco(e, true); }
+}
+async function buscarProgramacao(){ // traz do banco os resumos novos (os colegas também carregam programações)
+  if(BANCO.semProg) return 0;
+  try{ const l = await baixarTudo('programacao', 'senha,dados,alterado', 'senha', PROG_ULT ? '&alterado=gt.' + encodeURIComponent(new Date(Date.parse(PROG_ULT) - 30000).toISOString()) : '');
+    let mudou = 0;
+    for(const x of l){ if(x.dados?.c){ PROG.set(x.senha, x.dados); mudou++; } if(x.alterado > PROG_ULT) PROG_ULT = x.alterado; }
+    if(mudou){ indexarProgramacao(); salvarProgLocal(); }
+    return mudou; }
+  catch(e){ if(e.codigo === 'PGRST205' || e.codigo === '42P01' || e.status === 404){ BANCO.semProg = true; return 0; } throw e; }
+}
+function desenharProgramacao(){
+  const l = [...PROG.values()], datas = l.map(p => p.d && new Date(p.d)).filter(Boolean).sort((a, b) => a - b), todasNFs = [...new Set([...DADOS, ...HIST.values()])];
+  const conta = o => todasNFs.filter(d => d.categoriaOrigem === o && !d.cancelada).length;
+  $('resumoProg').innerHTML = !l.length ? 'Nenhuma programação carregada ainda. Carregue a planilha "Programação de agendas" pelo botão <b>Carregar planilha</b> (o painel reconhece pelo cabeçalho).'
+    : `<b>${l.length}</b> senhas e <b>${l.reduce((a, p) => a + p.n, 0)}</b> itens nas programações carregadas` + (datas.length ? ` (agendas de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))})` : '')
+      + ` · <b>${FORN_PROG.size}</b> fornecedores aprendidos · <b>${PLU_APRENDIDO.size}</b> códigos de produto.<br>NFs com divergência com categoria pela programação: <b>${conta('programacao')}</b> pelos itens da senha, <b>${conta('pedido')}</b> pelo pedido, <b>${conta('aprendido')}</b> pelo que o fornecedor costuma entregar.`;
+  $('avisoProg').textContent = BANCO.ok && BANCO.semProg ? 'O banco ainda não tem a tabela da programação: rode de novo o arquivo supabase/schema.sql no SQL Editor do Supabase para o time todo receber. Até lá, a programação vale só neste computador.' : '';
+}
+
 /* ===== Fornecedores unificados =====
    Nomes diferentes do mesmo fornecedor viram um só. Automático, em 3 regras:
    1) mesmo nome sem LTDA, S.A., DISTRIBUIDORA etc. (PALAVRAS_EMPRESA) e sem espaços: "AMBEV" = "AMBEV S.A"; "GOIAS MINAS IND" = "GOIASMINAS INDUSTRIA";
@@ -856,7 +968,7 @@ function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e q
   $('corpoLigacao').innerHTML = [...fora.sort((a, b) => b.n - a.n), ...ligados.sort((a, b) => b.n - a.n)].map(x => `<tr class="${x.c ? '' : 'sem-lig'}"><td>${esc(x.f)}</td><td>${x.n}</td>`
     + (x.c ? `<td>${esc(x.c.nome)}</td><td>${esc(x.c.cat)}</td>` : `<td colspan="2"><span class="selo-aberta">Não encontrado</span> <button type="button" class="link" data-criar-regra="${esc(x.f)}">Criar regra</button></td>`) + '</tr>').join('');
   $('btnTirarProdutos').classList.toggle('hidden', !PRODUTOS.total);
-  $('resumoAuto').textContent = vs.length ? `Categoria automática em ${conta('regra') + conta('cadastro')} de ${vs.length} NFs: ${conta('cadastro')} pelo fornecedor no arquivo de produtos, ${conta('regra')} pela regra do fornecedor. ${vs.filter(d => d.categoria === SEM_CATEGORIA).length} continuam sem categoria.` : '';
+  $('resumoAuto').textContent = vs.length ? `Categoria automática em ${conta('programacao') + conta('pedido') + conta('aprendido') + conta('historico') + conta('regra') + conta('cadastro')} de ${vs.length} NFs: ${conta('programacao')} pelos itens da senha, ${conta('pedido')} pelo pedido, ${conta('aprendido')} pelo que o fornecedor entrega, ${conta('historico')} pelo histórico do time, ${conta('cadastro')} pelo fornecedor no arquivo de produtos, ${conta('regra')} pela regra do fornecedor. ${vs.filter(d => d.categoria === SEM_CATEGORIA).length} continuam sem categoria.` : '';
   const sel = $('regraCat'), vSel = sel.value; // lista de categorias da regra (refeita: muda quando o arquivo de PLUs muda)
   sel.innerHTML = '<option value="">Escolha a categoria…</option>' + Object.entries(listaCategorias()).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(c => `<option>${esc(c)}</option>`).join('')}</optgroup>`).join('');
   sel.value = vSel;
@@ -997,7 +1109,9 @@ async function abrirBancoSupabase(){ // depois do login (ou com o login guardado
     else if(PRODUTOS.total) await enviarProdutos(); // arquivo de produtos que só estava neste navegador vai para o banco
     if(!(await buscarConfiguracoes(true)) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
       if(RESPONSAVEIS.lista.length) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
-      if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); } // responsáveis que só estavam aqui
+      if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); }
+    const progAntes = PROG_ULT; await buscarProgramacao(); // resumos das programações que o time já carregou
+    if(!BANCO.semProg && PROG.size && !progAntes && !PROG_ULT) await enviarProgramacao([...PROG.values()]); // programação que só estava neste navegador // responsáveis que só estavam aqui
     BANCO.ok = true; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
     if(BASE_REAL) juntarBase(DADOS, DADOS.outras); // a base que já estava aberta entra no histórico
     CAT_SUJO = true; // fornecedores unificados e categorias consideram o histórico do banco
@@ -1056,13 +1170,13 @@ async function buscarNovidades(){ // traz o que os colegas gravaram desde a últ
       sb(`/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1${desde('produtos')}`)]);
     let mudou = juntarDoArquivo(linhas.map(deLinha)) + juntarRegras(regras.map(r => r.dados)); anotar('registros', linhas); anotar('regras', regras);
     if(prod[0] && prod[0].alterado > BANCO.ult.produtos){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); mudou++; }
-    mudou += await buscarConfiguracoes(false);
+    mudou += await buscarConfiguracoes(false) + await buscarProgramacao();
     if(mudou){ CACHE_FORN.clear(); CAT_SUJO = true; redesenharSemAtrapalhar(); salvarCache(); }
     BANCO.sincronizado = new Date(); if(BANCO.erro){ BANCO.erro = ''; } desenharBanco();
   } catch(e){ falhaBanco(e, true); }
 }
 function redesenharSemAtrapalhar(){ // redesenha, mas não mexe na tabela enquanto alguém digita ou escolhe algo nela
-  CAT_SUJO = true; recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias(); desenharResponsaveis(); desenharUnioes();
+  CAT_SUJO = true; recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharCategorias(); desenharResponsaveis(); desenharUnioes(); desenharProgramacao();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }
 function explicarErroBanco(e){ // traduz os erros para o que a pessoa pode fazer
@@ -1136,7 +1250,7 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
 }
 
 /* ===== 4) DESENHO DA TELA ===== */
-function redesenhar(){ if(CAT_SUJO) recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); desenharResponsaveis(); desenharUnioes(); }
+function redesenhar(){ if(CAT_SUJO) recalcularCategorias(); novoCiclo(); desenharBanco(); desenharFiltros(); desenharPainel(); desenharBase(); desenharCategorias(); desenharResponsaveis(); desenharUnioes(); desenharProgramacao(); }
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
     <div class="tr"><div class="fl ${cls}" style="width:${max ? valor / max * 100 : 0}%"></div></div>${extra || ''}</div>`;
@@ -1679,5 +1793,8 @@ try{
 idbLer('produtos').then(p => { // volta o arquivo de produtos usado da última vez (o do banco, se houver, vale mais)
   const r = p?.resumo || (p?.lista && resumirProdutos(p.lista));
   if(r?.length && !PRODUTOS.total){ indexarProdutos(p.nome, r); PRODUTOS.colunas = p.colunas || ''; redesenhar(); } });
+idbLer('programacao').then(p => { // programação guardada neste navegador
+  if(!p?.lista?.length) return; for(const x of p.lista) PROG.set(x.s, x); PLU_APRENDIDO = new Map(p.plu || []);
+  PROG_ULT = p.url === CONFIG.SUPABASE.url ? (p.ult || '') : ''; indexarProgramacao(); redesenhar(); });
 idbLer('responsaveis').then(r => { if(r?.lista?.length && !RESPONSAVEIS.lista.length){ RESPONSAVEIS = r; desenharResponsaveis(); } }); // responsáveis guardados neste navegador
 iniciarBanco(); // entra no banco se o login estiver guardado neste navegador
