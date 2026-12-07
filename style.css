@@ -2,17 +2,22 @@
    style.css: visual do painel de senhas divergentes
 
    ÍNDICE
-   1. Cores e tema ........ variáveis (mude as cores aqui)
-   2. Base ................ página, textos e títulos
-   3. Cabeçalho e abas .... faixa do topo, botão principal, abas
-   4. Controles ........... botões, campos e listas
-   5. Banco e filtros ..... indicador do banco, filtros do topo
-   6. Layout .............. avisos, indicadores, grades e painéis
-   7. Rankings ............ barras, etiquetas de categoria
-   8. Tabela .............. aba Base detalhada (caixa, categoria, chamado, abertas)
-   9. Aba Como usar ....... textos de ajuda
-   10. Utilitários ........ classes de apoio
-   11. Celular ............ ajustes para telas pequenas
+    1. CORES E TEMA
+    2. BASE
+    3. CONTROLES
+    4. CABEÇALHO E ABAS
+    5. INDICADOR DO BANCO
+    6. FILTROS DO TOPO
+    7. AVISOS, INDICADORES E PAINÉIS
+    8. BARRAS E RANKINGS
+    9. PAINEL: FORNECEDORES E TEMPO DE RESOLUÇÃO
+   10. PAINEL: GRÁFICOS
+   11. BASE DETALHADA
+   12. ABA CATEGORIAS
+   13. E-MAIL DE PRIORIDADE
+   14. ABA COMO USAR
+   15. UTILITÁRIOS
+   16. TELAS PEQUENAS E MOVIMENTO REDUZIDO
    ===================================================================== */
 
 
@@ -22,13 +27,13 @@
    --tx    texto principal        --mu    texto secundário
    --bd    bordas                 --soft  fundos suaves (trilhas, etiquetas)
    --pri   cor principal (abas, botão principal, destaques)
-   --com   cor das divergências comerciais
-   --tri   cor das divergências tributárias
-   --ok    cor dos indicadores positivos (tempo médio, banco conectado)
-   --chk   cor da caixa "Resolvido" marcada
-   --ab    fundo das linhas com chamado em aberto
-   --abx   destaque das linhas em aberto (faixa lateral e selo)
+   --com   divergências comerciais        --tri   divergências tributárias
+   --ok    indicadores positivos (tempo médio, banco conectado)
+   --chk   status "Resolvida"
+   --ab    fundo das linhas fora do prazo --abx   alerta (faixa lateral, selos, recusas)
+   O tema escuro segue o sistema; para forçar, use data-theme="dark" (ou "light") na tag html.
    --------------------------------------------------------------------- */
+
 :root {
   --bg:    #f5f7fb;
   --card:  #ffffff;
@@ -99,7 +104,9 @@
 
 /* ---------------------------------------------------------------------
    2. BASE
+   Página, textos e títulos.
    --------------------------------------------------------------------- */
+
 html {
   scroll-padding-top: env(safe-area-inset-top, 0px);
 }
@@ -148,9 +155,119 @@ h3 {
   font-size: 13px;
 }
 
+code {
+  background: var(--soft);
+  border: 1px solid var(--bd);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 12.5px;
+}
+
 
 /* ---------------------------------------------------------------------
-   3. CABEÇALHO E ABAS
+   3. CONTROLES
+   Botões, listas e campos; botão principal, botão com cara de link e linha de controles.
+   --------------------------------------------------------------------- */
+
+button, select, input {
+  font: inherit;
+  color: var(--tx);
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  padding: 8px 14px;
+  transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s, transform .1s;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 500;
+  box-shadow: var(--sombra);
+}
+
+button:hover {
+  background: var(--soft);
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+select {
+  cursor: pointer;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: none;
+  border-color: var(--pri);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pri) 25%, transparent);
+}
+
+/* Botão principal (Carregar planilha, Adicionar regra, Reconectar...) */
+.primario {
+  background: var(--pri);
+  border-color: var(--pri);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--pri) 70%, transparent);
+}
+
+.primario:hover {
+  background: color-mix(in srgb, var(--pri) 88%, #000);
+}
+
+:root[data-theme="dark"] .primario { color: #0b1020; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .primario { color: #0b1020; }
+}
+
+/* Botão com cara de link (Limpar filtros, Remover...) */
+.link {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--pri);
+  padding: 6px 8px;
+}
+
+.link:hover {
+  background: color-mix(in srgb, var(--pri) 8%, transparent);
+}
+
+/* Linha de controles: filtros, busca e botões dentro dos painéis */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.controles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.erro {
+  color: var(--abx);
+  margin: 6px 0 0;
+}
+
+.erro:empty {
+  display: none;
+}
+
+
+/* ---------------------------------------------------------------------
+   4. CABEÇALHO E ABAS
+   Faixa do topo (marca, banco e "Carregar planilha") e as abas.
    --------------------------------------------------------------------- */
 
 /* Linha do topo: marca à esquerda, banco e botão principal à direita */
@@ -226,6 +343,11 @@ h3 {
   font-weight: 600;
 }
 
+/* Abas: a atual também é anunciada para leitores de tela (aria-selected) */
+.abas .tab[aria-selected="true"] {
+  color: var(--pri);
+}
+
 .abas .tab.on::after {
   content: "";
   position: absolute;
@@ -239,106 +361,8 @@ h3 {
 
 
 /* ---------------------------------------------------------------------
-   4. CONTROLES
-   --------------------------------------------------------------------- */
-button,
-select,
-input {
-  font: inherit;
-  color: var(--tx);
-  background: var(--card);
-  border: 1px solid var(--bd);
-  border-radius: 10px;
-  padding: 8px 14px;
-  transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s, transform .1s;
-}
-
-button {
-  cursor: pointer;
-  font-weight: 500;
-  box-shadow: var(--sombra);
-}
-
-button:hover {
-  background: var(--soft);
-}
-
-button:active {
-  transform: translateY(1px);
-}
-
-select {
-  cursor: pointer;
-}
-
-input[type="search"],
-input[type="text"],
-input[type="date"] {
-  background: var(--card);
-}
-
-button:focus-visible,
-select:focus-visible,
-input:focus-visible,
-summary:focus-visible {
-  outline: none;
-  border-color: var(--pri);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pri) 25%, transparent);
-}
-
-/* Botão principal (Carregar planilha, Adicionar regra, Reconectar...) */
-.primario {
-  background: var(--pri);
-  border-color: var(--pri);
-  color: #fff;
-  font-weight: 600;
-  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--pri) 70%, transparent);
-}
-
-.primario:hover {
-  background: color-mix(in srgb, var(--pri) 88%, #000);
-}
-
-:root[data-theme="dark"] .primario { color: #0b1020; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .primario { color: #0b1020; }
-}
-
-/* Botão com cara de link (Limpar filtros, Remover...) */
-.link {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  color: var(--pri);
-  padding: 6px 8px;
-}
-
-.link:hover {
-  background: color-mix(in srgb, var(--pri) 8%, transparent);
-}
-
-/* Linha de controles: filtros, busca e botões dentro dos painéis */
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-
-.erro {
-  color: var(--abx);
-  margin: 6px 0 0;
-}
-
-.erro:empty {
-  display: none;
-}
-
-
-/* ---------------------------------------------------------------------
-   5. BANCO E FILTROS
+   5. INDICADOR DO BANCO
+   Pílula no topo; clicar abre o quadro com o login ou os detalhes.
    --------------------------------------------------------------------- */
 
 /* Indicador do banco: pílula pequena; clicar abre o quadro de detalhes */
@@ -373,7 +397,7 @@ summary:focus-visible {
   border-color: color-mix(in srgb, var(--mu) 40%, var(--bd));
 }
 
-/* Precisa de permissão: pílula em destaque para lembrar de reconectar */
+/* Aguardando login ou conectando: pílula em destaque */
 .banco.espera summary {
   color: var(--pri);
   border-color: color-mix(in srgb, var(--pri) 45%, var(--bd));
@@ -449,6 +473,12 @@ summary:focus-visible {
   padding: 6px 12px;
 }
 
+
+/* ---------------------------------------------------------------------
+   6. FILTROS DO TOPO
+   CD, período, turno, categoria, situação e fornecedor; campo em uso destacado; etiquetas "Filtros ativos".
+   --------------------------------------------------------------------- */
+
 /* Filtros do topo (período, turno, categoria) */
 .filtros {
   display: flex;
@@ -463,15 +493,13 @@ summary:focus-visible {
   box-shadow: var(--sombra);
 }
 
-.campo,
-.campo label {
+.campo, .campo label {
   display: inline-flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.campo > span,
-.campo label > span {
+.campo > span, .campo label > span {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
@@ -484,12 +512,7 @@ summary:focus-visible {
   gap: 10px;
 }
 
-.campo.datas.hidden {
-  display: none;
-}
-
-.filtros select,
-.filtros input {
+.filtros select, .filtros input {
   font-size: 13.5px;
   padding: 7px 10px;
   min-height: 36px;
@@ -504,6 +527,20 @@ summary:focus-visible {
   min-height: 36px;
 }
 
+/* Campo de filtro em uso: borda e fundo na cor principal */
+.campo.ativo > span,
+.campo.ativo label > span {
+  color: var(--pri);
+}
+
+.campo.ativo select,
+.campo.ativo input,
+.campo.datas.ativo input {
+  border-color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 8%, var(--card));
+  font-weight: 600;
+}
+
 /* "Base carregada" / "Histórico completo" (só com o banco conectado), no fim da linha dos filtros */
 .campo-visao {
   margin-left: auto;
@@ -514,6 +551,11 @@ summary:focus-visible {
   display: none;
 }
 
+.campo-metrica {
+  margin-left: auto;
+}
+
+/* Botões de duas opções (Corrido / Útil, Base / Histórico): a escolhida fica destacada */
 .visao {
   display: inline-flex;
   padding: 3px;
@@ -532,15 +574,64 @@ summary:focus-visible {
   border-radius: 8px;
 }
 
+.visao button[aria-pressed="true"],
 .visao button.on {
   background: var(--card);
-  color: var(--tx);
+  color: var(--pri);
+  font-weight: 600;
   box-shadow: 0 1px 3px rgba(16, 24, 40, .14);
+}
+
+/* Faixa "Filtros ativos" com as etiquetas */
+.filtros-ativos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: -6px 0 14px;
+  min-height: 28px;
+  font-size: 13px;
+}
+
+.fa-rot {
+  color: var(--mu);
+  font-weight: 500;
+}
+
+.chip-filtro {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 10%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.chip-filtro span {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  background: color-mix(in srgb, var(--pri) 16%, transparent);
+}
+
+.chip-filtro:hover span {
+  background: var(--pri);
+  color: #fff;
 }
 
 
 /* ---------------------------------------------------------------------
-   6. LAYOUT
+   7. AVISOS, INDICADORES E PAINÉIS
+   Faixa de aviso, quadro "Nenhuma planilha carregada", indicadores do topo, cartões e grade de painéis.
    --------------------------------------------------------------------- */
 
 /* Faixa de aviso com a origem dos dados */
@@ -556,6 +647,29 @@ summary:focus-visible {
 
 .aviso:empty {
   display: none; /* some quando não há mensagem */
+}
+
+/* Aviso de categoria a conferir: discreto (uma linha, sem caixa) */
+.aviso.discreto {
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  margin-bottom: 10px;
+}
+
+.nota-conferir {
+  font-size: 12.5px;
+  color: var(--mu);
+}
+
+.nota-conferir .link {
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+
+.txt-alerta {
+  color: var(--abx);
+  font-weight: 500;
 }
 
 /* Quadro "Nenhuma planilha carregada" */
@@ -610,27 +724,6 @@ button.kpi:hover {
   background: var(--card);
 }
 
-/* "Fora do prazo" com NFs: borda e número vermelhos, pulsando de leve */
-.kpi.alerta {
-  border-color: color-mix(in srgb, var(--abx) 55%, var(--bd));
-  background: color-mix(in srgb, var(--abx) 6%, var(--card));
-  animation: pulso 2s ease-in-out infinite;
-}
-
-.kpi.alerta b {
-  color: var(--abx);
-}
-
-@keyframes pulso {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--abx) 0%, transparent); }
-  50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--abx) 18%, transparent); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kpi.alerta, .prazo.recusar, .prazo.vencido { animation: none; }
-}
-
-
 .kpi b {
   display: block;
   font-size: 28px;
@@ -660,6 +753,42 @@ button.kpi:hover {
   flex: none;
 }
 
+.kpi small {
+  color: var(--mu);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* "Fora do prazo" com NFs: borda e número vermelhos, pulsando de leve */
+.kpi.alerta {
+  border-color: color-mix(in srgb, var(--abx) 55%, var(--bd));
+  background: color-mix(in srgb, var(--abx) 6%, var(--card));
+  animation: pulso 2s ease-in-out infinite;
+}
+
+.kpi.alerta b {
+  color: var(--abx);
+}
+
+/* Indicador selecionado (filtrando): borda grossa na cor dele e marca "✓ filtrando" */
+.kpi.sel {
+  border: 2px solid var(--cor);
+  background: color-mix(in srgb, var(--cor) 9%, var(--card));
+  padding: 15px 17px;
+}
+
+.kpi-filtro {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cor);
+}
+
+@keyframes pulso {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--abx) 0%, transparent); }
+  50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--abx) 18%, transparent); }
+}
+
 /* Cartão que agrupa cada bloco de conteúdo */
 .painel {
   background: var(--card);
@@ -676,170 +805,19 @@ button.kpi:hover {
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 16px;
   align-items: start;
+  margin-bottom: 16px;
 }
 
 .grid .painel {
   margin-bottom: 0; /* o espaço entre painéis vem do gap da grade */
 }
 
-.grid {
-  margin-bottom: 16px;
-}
-
-.tempo {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Gráfico "Evolução das divergências": uma coluna por dia (ou semana), empilhada por tipo */
-.colunas {
-  display: grid;
-  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: 4px;
-  align-items: end;
-  height: 190px;
-}
-
-.coluna {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  height: 100%;
-  padding-bottom: 18px;
-}
-
-.pilha {
-  display: flex;
-  flex-direction: column;
-  min-height: 2px;
-  border-radius: 4px 4px 0 0;
-  overflow: hidden;
-  background: var(--soft);
-}
-
-.pilha i { display: block; }
-.pilha .com { background: var(--com); }
-.pilha .tri { background: var(--tri); }
-.pilha .nd  { background: color-mix(in srgb, var(--mu) 60%, transparent); }
-
-.coluna b {
-  text-align: center;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--mu);
-  margin-bottom: 2px;
-}
-
-.coluna:hover .pilha { filter: brightness(1.1); }
-
-.rot {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 10.5px;
-  color: var(--mu);
-  white-space: nowrap;
-}
-
-.legenda-mini {
-  font-size: 12px;
-  margin: 8px 0 0;
-}
-
-.var {
-  font-weight: 700;
-  margin-left: 4px;
-}
-
-.var.sobe  { color: var(--abx); } /* mais divergências: ruim */
-.var.desce { color: var(--ok); }
-
-/* Barras de motivos e texto pequeno ao lado do número */
-.fl.mot {
-  background: var(--pri);
-}
-
-.top small {
-  font-weight: 400;
-  color: var(--mu);
-  margin-left: 4px;
-}
-
-/* Fornecedores reincidentes: cada linha é um botão que filtra pelo fornecedor */
-.reinc {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 2px 10px;
-  width: 100%;
-  text-align: left;
-  margin-bottom: 8px;
-  padding: 9px 12px;
-  box-shadow: none;
-}
-
-.reinc:last-child {
-  margin-bottom: 0;
-}
-
-.r-forn {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.r-mot {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--pri);
-  background: color-mix(in srgb, var(--pri) 10%, transparent);
-  border-radius: 999px;
-  padding: 1px 9px;
-  align-self: center;
-}
-
-.reinc b {
-  color: var(--abx);
-  font-variant-numeric: tabular-nums;
-}
-
-.r-det {
-  grid-column: 1 / -1;
-  font-size: 12px;
-  color: var(--mu);
-}
-
-/* Aba Categorias: texto pequeno e fornecedores não encontrados no arquivo de produtos */
-.mini {
-  font-size: 12px;
-}
-
-tr.sem-lig td {
-  background: var(--ab);
-}
-
-/* Formulário de regra (aba Categorias) */
-.form-regra {
-  justify-content: flex-start;
-}
-
-.form-regra input {
-  flex: 1 1 220px;
-}
-
-.form-regra select {
-  flex: 1 1 260px;
-  max-width: 420px;
-}
-
 
 /* ---------------------------------------------------------------------
-   7. RANKINGS (barras)
-   Estrutura de cada linha:
-   .row > .top (nome + valor) + .tr (trilha) > .fl (preenchimento)
+   8. BARRAS E RANKINGS
+   Cada linha: .row > .top (nome + valor) + .tr (trilha) > .fl (preenchimento).
    --------------------------------------------------------------------- */
+
 .row {
   margin-bottom: 14px;
 }
@@ -864,6 +842,12 @@ tr.sem-lig td {
 .top b {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+.top small {
+  font-weight: 400;
+  color: var(--mu);
+  margin-left: 4px;
 }
 
 /* Lado direito da linha do TOP fornecedores: total por tipo + total geral */
@@ -892,13 +876,23 @@ tr.sem-lig td {
 
 .por-tipo .com { color: var(--com); background: color-mix(in srgb, var(--com) 12%, transparent); }
 .por-tipo .tri { color: var(--tri); background: color-mix(in srgb, var(--tri) 14%, transparent); }
-.por-tipo .nd  { color: var(--mu);  background: var(--soft); }
+.por-tipo .nd { color: var(--mu);  background: var(--soft); }
 .por-tipo .rec { color: var(--abx); background: color-mix(in srgb, var(--abx) 10%, transparent); }
 
 /* Linha de legenda acima do TOP fornecedores */
 .legenda {
   margin: 0 0 12px;
   font-size: 13px;
+}
+
+.legenda-mini {
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+.nota-mini {
+  font-size: 12px;
+  margin: 8px 0 16px;
 }
 
 /* Trilha (fundo da barra) */
@@ -910,7 +904,7 @@ tr.sem-lig td {
   overflow: hidden;
 }
 
-/* Preenchimento da barra: comercial por padrão */
+/* Preenchimento da barra: comercial por padrão; .tri, .nd e as de tempo mudam a cor */
 .fl {
   height: 8px;
   border-radius: 999px;
@@ -925,9 +919,9 @@ tr.sem-lig td {
   background: color-mix(in srgb, var(--mu) 60%, transparent); /* tipo não informado (divergência vazia) */
 }
 
-.fl.mix {
-  background: var(--tx);
-}
+.fl.tempo { background: var(--pri); }
+.fl.corrido { background: color-mix(in srgb, var(--mu) 55%, transparent); }
+.fl.util { background: var(--ok); }
 
 /* Etiquetas de categorias abaixo de cada fornecedor */
 .chips {
@@ -945,613 +939,21 @@ tr.sem-lig td {
   padding: 2px 9px;
 }
 
-
-/* ---------------------------------------------------------------------
-   8. TABELA (aba Base detalhada)
-   --------------------------------------------------------------------- */
-.tab-wrap {
-  overflow: auto;          /* rolagem lateral no celular */
-  max-height: 72vh;        /* cabeçalho fica fixo enquanto rola a tabela */
-  border: 1px solid var(--bd);
-  border-radius: 12px;
-}
-
-table {
-  width: 100%;
-  min-width: 640px;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-th,
-td {
-  text-align: left;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--bd);
-  vertical-align: middle;
-}
-
-tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--soft);
-  color: var(--mu);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-  white-space: nowrap;
-}
-
-/* Realce ao passar o mouse (linhas já resolvidas) */
-tbody tr:not(.aberta):hover td {
-  background: color-mix(in srgb, var(--pri) 4%, var(--card));
-}
-
-/* Caixa "Resolvido": verde forte quando marcada.
-   Para mudar o tamanho, altere width e height (mantenha os dois iguais). A cor fica em --chk (seção 1). */
-td input[type="checkbox"] {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-grid;
-  place-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  margin: 0;
-  vertical-align: middle;
-  border: 2px solid color-mix(in srgb, var(--mu) 55%, var(--bd));
-  border-radius: 7px;
-  background: var(--card);
-  box-shadow: none;
-  cursor: pointer;
-}
-
-td input[type="checkbox"]::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  background: #fff;
-  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%); /* sinal de "certo" */
-  transform: scale(0);
-  transition: transform .12s ease-out;
-}
-
-td input[type="checkbox"]:hover {
-  border-color: var(--chk);
-}
-
-td input[type="checkbox"]:checked {
-  background: var(--chk);
-  border-color: var(--chk);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chk) 28%, transparent), 0 2px 8px -2px color-mix(in srgb, var(--chk) 80%, transparent);
-}
-
-td input[type="checkbox"]:checked::before {
-  transform: scale(1);
-}
-
-td input[type="checkbox"]:focus-visible {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chk) 40%, transparent);
-}
-
-td input[type="checkbox"]:disabled {
-  cursor: not-allowed; /* resolução já veio da planilha */
-  opacity: .6;
-}
-
-/* Seletor de categoria na coluna Categoria: compacto para caber na tabela.
-   O nome completo aparece ao passar o mouse e ao abrir a lista. */
-.sel-cat {
-  font-size: 13px;
-  font-weight: 400;
-  padding: 5px 8px;
-  width: 230px;
-  max-width: 100%;
-  text-overflow: ellipsis;
-  border-radius: 8px;
-}
-
-/* Categoria sugerida automaticamente: borda tracejada e texto em itálico */
-.sel-cat.auto {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--pri) 50%, var(--bd));
-  color: color-mix(in srgb, var(--pri) 75%, var(--tx));
-  font-style: italic;
-}
-
-.sel-cat option,
-.sel-cat optgroup {
-  font-style: normal;
-  color: var(--tx);
-}
-
-/* Campo "Nº Chamado" */
-.in-chamado {
-  width: 130px;
-  font-size: 13px;
-  font-weight: 500;
-  padding: 5px 9px;
-  border-radius: 8px;
-  font-variant-numeric: tabular-nums;
-}
-
-.in-chamado:placeholder-shown {
-  border-style: dashed;
-}
-
-.in-chamado::placeholder {
-  color: var(--mu);
-  font-weight: 400;
-}
-
-/* Seletor de tipo (só aparece quando a planilha não diz o tipo).
-   Tem a forma da etiqueta de tipo e muda de cor conforme a escolha. */
-.sel-tipo {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
-}
-
-.sel-tipo.nd {
-  color: var(--mu);
-  border-style: dashed;
-}
-
-.sel-tipo.com {
-  color: var(--com);
-  background: color-mix(in srgb, var(--com) 12%, var(--card));
-  border-color: color-mix(in srgb, var(--com) 40%, var(--bd));
-}
-
-.sel-tipo.tri {
-  color: var(--tri);
-  background: color-mix(in srgb, var(--tri) 14%, var(--card));
-  border-color: color-mix(in srgb, var(--tri) 40%, var(--bd));
-}
-
-.sel-tipo option {
-  color: var(--tx);
-  background: var(--card);
-}
-
-/* Linhas em aberto: negrito e faixa à esquerda na cor do prazo
-   (verde no prazo, amarelo vence em breve, vermelho fora do prazo, com fundo avermelhado).
-   Para mudar as cores, altere --ok, --tri, --ab e --abx na seção 1. */
-tr.aberta td {
-  font-weight: 600;
-}
-
-tr.aberta td:first-child           { box-shadow: inset 3px 0 0 var(--mu); }
-tr.nv-ok td:first-child             { box-shadow: inset 3px 0 0 var(--ok); }
-tr.nv-atencao td:first-child,
-tr.nv-aguardando td:first-child     { box-shadow: inset 3px 0 0 var(--tri); }
-tr.nv-vencido td:first-child,
-tr.nv-avaliar td:first-child,
-tr.nv-recusar td:first-child        { box-shadow: inset 4px 0 0 var(--abx); }
-
-tr.nv-vencido td,
-tr.nv-avaliar td,
-tr.nv-recusar td {
-  background: var(--ab);
-}
-
-/* Recusadas: texto apagado */
-tr.recusada td {
-  color: var(--mu);
-}
-
-/* Tabela da Base detalhada: largura fixa em porcentagem, sem rolagem para o lado.
-   Para mudar a largura de uma coluna, altere a % abaixo (a soma deve dar 100%). */
-.tab-wrap:has(.tab-base) {
-  overflow-x: hidden;
-}
-
-.tab-base {
-  table-layout: fixed;
-  min-width: 0;
-}
-
-.tab-base .c-status  { width: 15%; }
-.tab-base .c-senha   { width: 11%; }
-.tab-base .c-forn    { width: 16%; }
-.tab-base .c-cat     { width: 19%; }
-.tab-base .c-agenda  { width: 9%; }
-.tab-base .c-prazo   { width: 18%; }
-.tab-base .c-chamado { width: 12%; }
-
-.tab-base th,
-.tab-base td {
-  padding: 9px 8px;
-  overflow-wrap: anywhere;
-}
-
-.tab-base select,
-.tab-base .in-chamado {
-  box-sizing: border-box; /* a borda e o espaçamento ficam dentro da largura da coluna */
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.senha {
-  display: block;
-  font-variant-numeric: tabular-nums;
-}
-
-.forn {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* Segunda linha dentro da célula (NF, tipo, hora da agenda) */
-.sub-cel {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--mu);
-}
-
-.fim {
-  font-weight: 600;
-  color: var(--mu);
-}
-
-/* Telas estreitas: cada NF vira um cartão, com o nome da coluna antes de cada valor */
-@media (max-width: 900px) {
-  .tab-base colgroup,
-  .tab-base thead {
-    display: none;
-  }
-
-  .tab-base,
-  .tab-base tbody {
-    display: block;
-  }
-
-  .tab-base tr {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2px 12px;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--bd);
-  }
-
-  .tab-base td {
-    display: block;
-    padding: 4px 0;
-    border: 0;
-    background: none !important;
-    box-shadow: none !important;
-  }
-
-  .tab-base td::before {
-    content: attr(data-rot);
-    display: block;
-    font-size: 10.5px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: .05em;
-    color: var(--mu);
-    margin-bottom: 2px;
-  }
-
-  .tab-base tr.nv-vencido,
-  .tab-base tr.nv-avaliar,
-  .tab-base tr.nv-recusar { background: var(--ab); box-shadow: inset 4px 0 0 var(--abx); }
-  .tab-base tr.nv-ok      { box-shadow: inset 4px 0 0 var(--ok); }
-  .tab-base tr.nv-atencao,
-  .tab-base tr.nv-aguardando { box-shadow: inset 4px 0 0 var(--tri); }
-}
-
-@media (max-width: 600px) {
-  .dias {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .dias button {
-    flex: 1 0 auto;
-  }
-
-  .campo-metrica {
-    margin-left: 0;
-  }
-
-  .filtros > *,
-  .filtros select,
-  .filtros input {
-    min-width: 0;
-  }
-}
-
-@media (max-width: 420px) {
-  .tab-base tr {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Status do chamado: lista com a cor da etapa */
-.sel-status {
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 5px 8px;
-  border-radius: 8px;
-}
-
-.sel-status option { color: var(--tx); background: var(--card); font-weight: 400; }
-.sel-status.st-sem        { color: var(--mu); border-style: dashed; }
-.sel-status.st-chamado    { color: var(--pri); background: color-mix(in srgb, var(--pri) 8%, var(--card)); border-color: color-mix(in srgb, var(--pri) 40%, var(--bd)); }
-.sel-status.st-prioridade { color: var(--tri); background: color-mix(in srgb, var(--tri) 12%, var(--card)); border-color: color-mix(in srgb, var(--tri) 45%, var(--bd)); }
-.sel-status.st-resolvida  { color: #fff; background: var(--chk); border-color: var(--chk); }
-.sel-status.st-recusa_total,
-.sel-status.st-recusa_parcial { color: var(--abx); background: color-mix(in srgb, var(--abx) 10%, var(--card)); border-color: color-mix(in srgb, var(--abx) 45%, var(--bd)); }
-
-:root[data-theme="dark"] .sel-status.st-resolvida { color: #052e14; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .sel-status.st-resolvida { color: #052e14; }
-}
-
-/* Coluna Prazo: etiqueta colorida, detalhe embaixo e botões de prioridade */
-.prazo {
-  display: inline-block;
-  font-size: 11.5px;
+.var {
   font-weight: 700;
-  border-radius: 999px;
-  padding: 2px 9px;
-  white-space: nowrap;
+  margin-left: 4px;
 }
 
-.prazo.ok         { color: var(--ok);  background: color-mix(in srgb, var(--ok) 12%, transparent); }
-.prazo.atencao,
-.prazo.aguardando { color: var(--tri); background: color-mix(in srgb, var(--tri) 15%, transparent); }
-.prazo.avaliar    { color: #fff; background: var(--tri); }
-.prazo.vencido    { color: #fff; background: var(--abx); animation: pulso 2s ease-in-out infinite; }
-.prazo.recusar    { color: #fff; background: color-mix(in srgb, var(--abx) 80%, #000); animation: pulso 1.2s ease-in-out infinite; }
+.var.sobe { color: var(--abx); }
 
-.prazo-det {
-  display: block;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--mu);
-  margin-top: 3px;
-}
-
-.btn-prioridade {
-  display: block;
-  margin-top: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
-  color: var(--abx);
-  border-color: color-mix(in srgb, var(--abx) 50%, var(--bd));
-  box-shadow: none;
-}
-
-.btn-prioridade:hover {
-  background: color-mix(in srgb, var(--abx) 8%, var(--card));
-}
+/* mais divergências: ruim */
+.var.desce { color: var(--ok); }
 
 
 /* ---------------------------------------------------------------------
-   NAVEGAÇÃO E FILTROS: o que está selecionado fica sempre visível
+   9. PAINEL: FORNECEDORES E TEMPO DE RESOLUÇÃO
+   Filtros e resumo do quadro, nome clicável, fornecedor filtrado e o desempenho dele.
    --------------------------------------------------------------------- */
-
-/* Campo de filtro em uso: borda e fundo na cor principal */
-.campo.ativo > span,
-.campo.ativo label > span {
-  color: var(--pri);
-}
-
-.campo.ativo select,
-.campo.ativo input,
-.campo.datas.ativo input {
-  border-color: var(--pri);
-  background: color-mix(in srgb, var(--pri) 8%, var(--card));
-  font-weight: 600;
-}
-
-/* Dias da semana: botões que ficam marcados */
-.dias {
-  display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-  background: var(--soft);
-  border-radius: 10px;
-}
-
-.dias button {
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--mu);
-  font-size: 12.5px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  min-height: 30px;
-}
-
-.dias button[aria-pressed="true"] {
-  background: var(--pri);
-  color: #fff;
-  font-weight: 600;
-}
-
-.campo.ativo .dias {
-  outline: 1px solid var(--pri);
-}
-
-/* Botões de duas opções (Corrido / Útil, Base / Histórico): a escolhida fica destacada */
-.visao button[aria-pressed="true"],
-.visao button.on {
-  background: var(--card);
-  color: var(--pri);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, .14);
-}
-
-.campo-metrica {
-  margin-left: auto;
-}
-
-/* Faixa "Filtros ativos" com as etiquetas */
-.filtros-ativos {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin: -6px 0 14px;
-  min-height: 28px;
-  font-size: 13px;
-}
-
-.fa-rot {
-  color: var(--mu);
-  font-weight: 500;
-}
-
-.chip-filtro {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px 4px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--pri);
-  background: color-mix(in srgb, var(--pri) 10%, var(--card));
-  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
-  border-radius: 999px;
-  box-shadow: none;
-}
-
-.chip-filtro span {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font-size: 13px;
-  line-height: 1;
-  background: color-mix(in srgb, var(--pri) 16%, transparent);
-}
-
-.chip-filtro:hover span {
-  background: var(--pri);
-  color: #fff;
-}
-
-/* Indicador selecionado (filtrando): borda grossa na cor dele e marca "✓ filtrando" */
-.kpi.sel {
-  border: 2px solid var(--cor);
-  background: color-mix(in srgb, var(--cor) 9%, var(--card));
-  padding: 15px 17px;
-}
-
-.kpi small {
-  color: var(--mu);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.kpi-filtro {
-  font-style: normal;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--cor);
-}
-
-/* Barra "← Voltar" na Base detalhada, quando se chega por um atalho */
-.barra-voltar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  font-size: 13px;
-  border-radius: var(--raio);
-  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
-  background: color-mix(in srgb, var(--pri) 7%, var(--card));
-}
-
-.btn-voltar {
-  font-weight: 600;
-  color: var(--pri);
-  border-color: color-mix(in srgb, var(--pri) 45%, var(--bd));
-}
-
-/* Abas: a atual também é anunciada para leitores de tela (aria-selected) */
-.abas .tab[aria-selected="true"] {
-  color: var(--pri);
-}
-
-/* ---------------------------------------------------------------------
-   PAINEL: fornecedores, gráficos e tabelas novas
-   --------------------------------------------------------------------- */
-.controles {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.nota-mini {
-  font-size: 12px;
-  margin: 8px 0 16px;
-}
-
-/* Top fornecedores: nome clicável, tempo médio e linha do fornecedor filtrado */
-.nome-forn {
-  padding: 0;
-  font-weight: 500;
-  color: var(--tx);
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nome-forn:hover {
-  color: var(--pri);
-  text-decoration: underline;
-  background: transparent;
-}
-
-.forn-row.sel {
-  border-radius: 10px;
-  padding: 6px 8px;
-  margin-left: -8px;
-  margin-right: -8px;
-  background: color-mix(in srgb, var(--pri) 7%, transparent);
-  box-shadow: inset 3px 0 0 var(--pri);
-}
-
-.t-medio {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--tx);
-  font-variant-numeric: tabular-nums;
-}
-
-.t-medio small {
-  color: var(--mu);
-  font-weight: 400;
-}
-
-.fl.tempo   { background: var(--pri); }
-.fl.corrido { background: color-mix(in srgb, var(--mu) 55%, transparent); }
-.fl.util    { background: var(--ok); }
 
 /* Quadro "Fornecedores e tempo de resolução": filtros, resumo do tempo por chamado e linha de tempo de cada fornecedor */
 .tf-filtros {
@@ -1622,6 +1024,32 @@ tr.recusada td {
   color: var(--ok);
 }
 
+/* Top fornecedores: nome clicável, tempo médio e linha do fornecedor filtrado */
+.nome-forn {
+  padding: 0;
+  font-weight: 500;
+  color: var(--tx);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nome-forn:hover {
+  color: var(--pri);
+  text-decoration: underline;
+  background: transparent;
+}
+
+.forn-row.sel {
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin-left: -8px;
+  margin-right: -8px;
+  background: color-mix(in srgb, var(--pri) 7%, transparent);
+  box-shadow: inset 3px 0 0 var(--pri);
+}
+
 .t-linha {
   margin-top: 5px;
   font-size: 12.5px;
@@ -1630,6 +1058,128 @@ tr.recusada td {
 }
 
 .t-linha small {
+  font-weight: 400;
+  color: var(--mu);
+}
+
+/* Desempenho do fornecedor filtrado */
+.mini-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--mu);
+}
+
+.mini-kpis b {
+  color: var(--tx);
+  font-size: 16px;
+  margin-right: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-simples {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.tab-simples td small {
+  font-size: 11.5px;
+}
+
+.tabela-rolavel {
+  overflow-x: auto;
+  margin-top: 14px;
+}
+
+.tabela-rolavel .tab-simples {
+  min-width: 620px;
+}
+
+
+/* ---------------------------------------------------------------------
+   10. PAINEL: GRÁFICOS
+   Evolução (colunas), dias da semana, quantidade × tempo, horário de abertura e reincidentes.
+   --------------------------------------------------------------------- */
+
+/* Gráfico "Evolução das divergências": uma coluna por dia (ou semana), empilhada por tipo */
+.colunas {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+  height: 190px;
+}
+
+.coluna {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box; /* o espaço do rótulo fica dentro da altura do gráfico (não sobe sobre o título) */
+  height: 100%;
+  padding-bottom: 18px;
+}
+
+.colunas:not(.horas) .coluna {
+  padding-bottom: 30px;
+}
+
+.pilha {
+  display: flex;
+  flex-direction: column;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+  background: var(--soft);
+}
+
+.pilha i { display: block; }
+.pilha .com { background: var(--com); }
+.pilha .tri { background: var(--tri); }
+.pilha .nd { background: color-mix(in srgb, var(--mu) 60%, transparent); }
+
+.coluna b {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--mu);
+  margin-bottom: 2px;
+}
+
+.coluna:hover .pilha { filter: brightness(1.1); }
+
+.rot {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  color: var(--mu);
+  white-space: nowrap;
+}
+
+.rot em {
+  font-style: normal;
+  color: var(--mu);
+  opacity: .8;
+}
+
+/* Evolução: sábados e domingos em destaque e dia da semana embaixo da data */
+.coluna.fds .rot {
+  color: var(--tri);
+  font-weight: 600;
+}
+
+/* Dia da semana com a maior média */
+.dia-row.maior .top span {
+  font-weight: 700;
+  color: var(--abx);
+}
+
+.dia-row .top small {
   font-weight: 400;
   color: var(--mu);
 }
@@ -1644,18 +1194,16 @@ tr.recusada td {
 
 .dispersao .base { stroke: var(--bd); }
 .dispersao .mediana { stroke: var(--mu); stroke-dasharray: 4 4; opacity: .6; }
-.dispersao .quad-crit { fill: color-mix(in srgb, var(--abx) 6%, transparent); }
-.dispersao .quad-rot { fill: var(--abx); font-size: 11px; font-weight: 600; }
 .dispersao .eixo { fill: var(--mu); font-size: 10.5px; }
 .dispersao .eixo-rot { fill: var(--mu); font-size: 11px; font-weight: 500; }
 .dispersao .pt { cursor: pointer; stroke: var(--card); stroke-width: 1.5; opacity: .85; transition: opacity .15s; }
 .dispersao .pt:hover, .dispersao .pt:focus { opacity: 1; stroke: var(--tx); outline: none; }
-.dispersao .pt.crit   { fill: var(--abx); }
-.dispersao .pt.lento  { fill: var(--tri); }
+.dispersao .pt.crit { fill: var(--abx); }
+.dispersao .pt.lento { fill: var(--tri); }
 .dispersao .pt.muitas { fill: var(--com); }
-.dispersao .pt.ok     { fill: var(--mu); }
-.dispersao .pt.sel    { stroke: var(--pri); stroke-width: 3; opacity: 1; }
-.dispersao .pt-nome   { fill: var(--tx); font-size: 10.5px; font-weight: 600; }
+.dispersao .pt.ok { fill: var(--mu); }
+.dispersao .pt.sel { stroke: var(--pri); stroke-width: 3; opacity: 1; }
+.dispersao .pt-nome { fill: var(--tx); font-size: 10.5px; font-weight: 600; }
 
 /* Gráfico quantidade × tempo: grade, legenda de cores e lista "Precisam de atenção" */
 .dispersao .grade { stroke: var(--bd); stroke-width: 1; opacity: .7; }
@@ -1734,134 +1282,6 @@ tr.recusada td {
   color: var(--mu);
 }
 
-@media (max-width: 900px) {
-  .disp-grade {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Fornecedores unificados: cada nome das senhas numa etiqueta */
-.chip-forn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 6px 2px 0;
-  padding: 2px 4px 2px 10px;
-  font-size: 12px;
-  border: 1px solid var(--bd);
-  border-radius: 999px;
-  background: var(--soft);
-}
-
-.chip-forn .link {
-  padding: 0 6px;
-  font-size: 11.5px;
-}
-
-/* Categoria a conferir: discreto (ícone pequeno e aviso de uma linha) */
-.cel-cat {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.cel-cat select {
-  flex: 1;
-  min-width: 0;
-}
-
-.conf-icone {
-  flex: none;
-  font-size: 12px;
-  color: var(--tri);
-  opacity: .85;
-  cursor: help;
-}
-
-.aviso.discreto {
-  background: transparent;
-  border: 0;
-  padding: 0 2px;
-  margin-bottom: 10px;
-}
-
-.nota-conferir {
-  font-size: 12.5px;
-  color: var(--mu);
-}
-
-.nota-conferir .link {
-  padding: 0 4px;
-  font-size: 12.5px;
-}
-
-/* Desempenho do fornecedor filtrado */
-.mini-kpis {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: var(--mu);
-}
-
-.mini-kpis b {
-  color: var(--tx);
-  font-size: 16px;
-  margin-right: 3px;
-  font-variant-numeric: tabular-nums;
-}
-
-.tab-simples {
-  width: 100%;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.tab-simples td small {
-  font-size: 11.5px;
-}
-
-.tabela-rolavel {
-  overflow-x: auto;
-  margin-top: 14px;
-}
-
-.tabela-rolavel .tab-simples {
-  min-width: 620px;
-}
-
-/* Evolução: sábados e domingos em destaque e dia da semana embaixo da data */
-.coluna.fds .rot {
-  color: var(--tri);
-  font-weight: 600;
-}
-
-.rot em {
-  font-style: normal;
-  color: var(--mu);
-  opacity: .8;
-}
-
-.coluna {
-  box-sizing: border-box; /* o espaço do rótulo fica dentro da altura do gráfico (não sobe sobre o título) */
-}
-
-.colunas:not(.horas) .coluna {
-  padding-bottom: 30px;
-}
-
-/* Dia da semana com a maior média */
-.dia-row.maior .top span {
-  font-weight: 700;
-  color: var(--abx);
-}
-
-.dia-row .top small {
-  font-weight: 400;
-  color: var(--mu);
-}
-
 /* Faixas de horário de abertura: verde dentro, âmbar perto do fim, vermelho fora, cinza fim de semana/feriado */
 .bola {
   display: inline-block;
@@ -1872,10 +1292,10 @@ tr.recusada td {
   vertical-align: middle;
 }
 
-.f-dentro.bola, .pilha.f-dentro   { background: var(--ok); }
-.f-fim.bola, .pilha.f-fim         { background: var(--tri); }
-.f-fora.bola, .pilha.f-fora       { background: var(--abx); }
-.f-naoUtil.bola, .pilha.f-naoUtil { background: var(--mu); }
+.f-dentro.bola, .pilha.f-dentro { background: var(--ok); }
+.f-fim.bola, .pilha.f-fim { background: var(--tri); }
+.f-fora.bola, .pilha.f-fora { background: var(--abx); }
+.f-naoUtil.bola { background: var(--mu); }
 
 .faixa-row {
   margin-bottom: 16px;
@@ -1903,35 +1323,406 @@ tr.recusada td {
   color: var(--mu);
 }
 
-/* Categoria: confiança média (percentual) e baixa ("⚠ Conferir") */
-.selo-conferir,
-.selo-media {
-  display: inline-block;
-  margin-bottom: 4px;
-  font-size: 11px;
-  font-weight: 700;
+.lista-reinc {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+}
+
+.lista-reinc > p {
+  grid-column: 1 / -1;
+}
+
+/* Fornecedores reincidentes: cartões lado a lado; cada um é um botão que filtra pelo fornecedor */
+.reinc {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 2px 10px;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  box-shadow: none;
+}
+
+.reinc:last-child {
+  margin-bottom: 0;
+}
+
+.lista-reinc .reinc {
+  margin-bottom: 0;
+}
+
+.r-forn {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r-mot {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 10%, transparent);
   border-radius: 999px;
-  padding: 1px 8px;
-  cursor: help;
+  padding: 1px 9px;
+  align-self: center;
 }
 
-.selo-conferir {
-  color: #fff;
-  background: var(--tri);
+.reinc b {
+  color: var(--abx);
+  font-variant-numeric: tabular-nums;
 }
 
-.selo-media {
-  color: var(--tri);
-  background: color-mix(in srgb, var(--tri) 14%, transparent);
+.r-det {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--mu);
 }
 
+
+/* ---------------------------------------------------------------------
+   11. BASE DETALHADA
+   Barra "Voltar", quadro de exportação, tabela das NFs e o que vai em cada coluna (status, categoria, tipo, prazo, chamado).
+   --------------------------------------------------------------------- */
+
+/* Barra "← Voltar" na Base detalhada, quando se chega por um atalho */
+.barra-voltar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  border-radius: var(--raio);
+  border: 1px solid color-mix(in srgb, var(--pri) 35%, var(--bd));
+  background: color-mix(in srgb, var(--pri) 7%, var(--card));
+}
+
+.btn-voltar {
+  font-weight: 600;
+  color: var(--pri);
+  border-color: color-mix(in srgb, var(--pri) 45%, var(--bd));
+}
+
+/* Quadro "Exportar Excel" da Base detalhada */
+.quadro-exportar {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid color-mix(in srgb, var(--pri) 30%, var(--bd));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pri) 5%, var(--card));
+}
+
+.exp-campos, .exp-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
+.exp-acoes {
+  align-items: center;
+}
+
+.exp-campos input[type="date"] {
+  font-size: 13.5px;
+  padding: 7px 10px;
+}
+
+.exp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mu);
+  cursor: pointer;
+}
+
+.exp-check input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--pri);
+}
+
+.tab-wrap {
+  overflow: auto;          /* rolagem lateral no celular */
+  max-height: 72vh;        /* cabeçalho fica fixo enquanto rola a tabela */
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+}
+
+table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+th, td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--bd);
+  vertical-align: middle;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--soft);
+  color: var(--mu);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  white-space: nowrap;
+}
+
+/* Realce ao passar o mouse (linhas já resolvidas) */
+tbody tr:not(.aberta):hover td {
+  background: color-mix(in srgb, var(--pri) 4%, var(--card));
+}
+
+/* Linhas em aberto: negrito e faixa à esquerda na cor do prazo
+   (verde no prazo, amarelo vence em breve, vermelho fora do prazo, com fundo avermelhado).
+   Para mudar as cores, altere --ok, --tri, --ab e --abx na seção 1. */
+tr.aberta td {
+  font-weight: 600;
+}
+
+tr.aberta td:first-child { box-shadow: inset 3px 0 0 var(--mu); }
+tr.nv-ok td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+tr.nv-atencao td:first-child, tr.nv-aguardando td:first-child { box-shadow: inset 3px 0 0 var(--tri); }
+tr.nv-vencido td:first-child, tr.nv-avaliar td:first-child, tr.nv-recusar td:first-child { box-shadow: inset 4px 0 0 var(--abx); }
+
+tr.nv-vencido td,
+tr.nv-avaliar td,
+tr.nv-recusar td {
+  background: var(--ab);
+}
+
+/* Recusadas: texto apagado */
+tr.recusada td {
+  color: var(--mu);
+}
+
+/* Tabela da Base detalhada: largura fixa em porcentagem, sem rolagem para o lado.
+   Para mudar a largura de uma coluna, altere a % abaixo (a soma deve dar 100%). */
+.tab-wrap:has(.tab-base) {
+  overflow-x: hidden;
+}
+
+.tab-base {
+  table-layout: fixed;
+  min-width: 0;
+}
+
+.tab-base .c-status { width: 15%; }
+.tab-base .c-senha { width: 11%; }
+.tab-base .c-forn { width: 16%; }
+.tab-base .c-cat { width: 19%; }
+.tab-base .c-agenda { width: 9%; }
+.tab-base .c-prazo { width: 18%; }
+.tab-base .c-chamado { width: 12%; }
+
+.tab-base th, .tab-base td {
+  padding: 9px 8px;
+  overflow-wrap: anywhere;
+}
+
+.tab-base select, .tab-base .in-chamado {
+  box-sizing: border-box; /* a borda e o espaçamento ficam dentro da largura da coluna */
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.senha {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+.forn {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Segunda linha dentro da célula (NF, tipo, hora da agenda) */
+.sub-cel {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mu);
+}
+
+.fim {
+  font-weight: 600;
+  color: var(--mu);
+}
+
+/* Status do chamado: lista com a cor da etapa */
+.sel-status {
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+
+.sel-status option { color: var(--tx); background: var(--card); font-weight: 400; }
+.sel-status.st-sem { color: var(--mu); border-style: dashed; }
+.sel-status.st-chamado { color: var(--pri); background: color-mix(in srgb, var(--pri) 8%, var(--card)); border-color: color-mix(in srgb, var(--pri) 40%, var(--bd)); }
+.sel-status.st-prioridade { color: var(--tri); background: color-mix(in srgb, var(--tri) 12%, var(--card)); border-color: color-mix(in srgb, var(--tri) 45%, var(--bd)); }
+.sel-status.st-resolvida { color: #fff; background: var(--chk); border-color: var(--chk); }
+.sel-status.st-recusa_total, .sel-status.st-recusa_parcial { color: var(--abx); background: color-mix(in srgb, var(--abx) 10%, var(--card)); border-color: color-mix(in srgb, var(--abx) 45%, var(--bd)); }
+:root[data-theme="dark"] .sel-status.st-resolvida { color: #052e14; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sel-status.st-resolvida { color: #052e14; }
+}
+
+/* Seletor de categoria na coluna Categoria: compacto para caber na tabela.
+   O nome completo aparece ao passar o mouse e ao abrir a lista. */
+.sel-cat {
+  font-size: 13px;
+  font-weight: 400;
+  padding: 5px 8px;
+  width: 230px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  border-radius: 8px;
+}
+
+/* Categoria sugerida automaticamente: borda tracejada e texto em itálico */
+.sel-cat.auto {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--pri) 50%, var(--bd));
+  color: color-mix(in srgb, var(--pri) 75%, var(--tx));
+  font-style: italic;
+}
+
+/* Categoria sugerida com confiança baixa: borda âmbar (o ⚠ fica ao lado) */
 .sel-cat.conf-baixa {
   border-color: color-mix(in srgb, var(--tri) 45%, var(--bd));
 }
 
-:root[data-theme="dark"] .selo-conferir { color: #1a1000; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .selo-conferir { color: #1a1000; }
+.sel-cat option, .sel-cat optgroup {
+  font-style: normal;
+  color: var(--tx);
+}
+
+.cel-cat {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cel-cat select {
+  flex: 1;
+  min-width: 0;
+}
+
+.conf-icone {
+  flex: none;
+  font-size: 12px;
+  color: var(--tri);
+  opacity: .85;
+  cursor: help;
+}
+
+/* Seletor de tipo (só aparece quando a planilha não diz o tipo).
+   Tem a forma da etiqueta de tipo e muda de cor conforme a escolha. */
+.sel-tipo {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.sel-tipo.nd {
+  color: var(--mu);
+  border-style: dashed;
+}
+
+.sel-tipo.com {
+  color: var(--com);
+  background: color-mix(in srgb, var(--com) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--com) 40%, var(--bd));
+}
+
+.sel-tipo.tri {
+  color: var(--tri);
+  background: color-mix(in srgb, var(--tri) 14%, var(--card));
+  border-color: color-mix(in srgb, var(--tri) 40%, var(--bd));
+}
+
+.sel-tipo option {
+  color: var(--tx);
+  background: var(--card);
+}
+
+/* Tipo da divergência na tabela, em forma de etiqueta */
+.tag {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 9px;
+  cursor: help;
+}
+
+.tag.com {
+  color: var(--com);
+  background: color-mix(in srgb, var(--com) 12%, transparent);
+}
+
+.tag.tri {
+  color: var(--tri);
+  background: color-mix(in srgb, var(--tri) 14%, transparent);
+}
+
+.tag.nd {
+  color: var(--mu);
+  background: var(--soft);
+  border: 1px dashed var(--bd);
+}
+
+/* Coluna Prazo: etiqueta colorida, detalhe embaixo e botões de prioridade */
+.prazo {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+
+.prazo.ok { color: var(--ok);  background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.prazo.atencao, .prazo.aguardando { color: var(--tri); background: color-mix(in srgb, var(--tri) 15%, transparent); }
+.prazo.avaliar { color: #fff; background: var(--tri); }
+.prazo.vencido { color: #fff; background: var(--abx); animation: pulso 2s ease-in-out infinite; }
+.prazo.recusar { color: #fff; background: color-mix(in srgb, var(--abx) 80%, #000); animation: pulso 1.2s ease-in-out infinite; }
+
+.prazo-det {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--mu);
+  margin-top: 3px;
 }
 
 /* Motivo da recusa (vindo da planilha) embaixo do desfecho, na coluna Prazo */
@@ -1940,6 +1731,110 @@ tr.recusada td {
   font-weight: 600;
   cursor: help;
 }
+
+.btn-prioridade {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  color: var(--abx);
+  border-color: color-mix(in srgb, var(--abx) 50%, var(--bd));
+  box-shadow: none;
+}
+
+.btn-prioridade:hover {
+  background: color-mix(in srgb, var(--abx) 8%, var(--card));
+}
+
+/* Campo "Nº Chamado" */
+.in-chamado {
+  width: 130px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.in-chamado:placeholder-shown {
+  border-style: dashed;
+}
+
+.in-chamado::placeholder {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+/* Botão "Mostrar mais" embaixo da tabela */
+.mais {
+  display: block;
+  margin: 12px auto 0;
+}
+
+
+/* ---------------------------------------------------------------------
+   12. ABA CATEGORIAS
+   Fornecedores fora do arquivo de produtos, formulários de regra e de união, nomes unificados.
+   --------------------------------------------------------------------- */
+
+.mini {
+  font-size: 12px;
+}
+
+tr.sem-lig td {
+  background: var(--ab);
+}
+
+/* Selo "Não encontrado" (fornecedor fora do arquivo de produtos) */
+.selo-aberta {
+  display: inline-block;
+  color: var(--abx);
+  background: color-mix(in srgb, var(--abx) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--abx) 35%, transparent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+
+/* Formulário de regra (aba Categorias) */
+.form-regra {
+  justify-content: flex-start;
+}
+
+.form-regra input {
+  flex: 1 1 220px;
+}
+
+.form-regra select {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.chip-forn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 6px 2px 0;
+  padding: 2px 4px 2px 10px;
+  font-size: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--soft);
+}
+
+.chip-forn .link {
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+
+/* ---------------------------------------------------------------------
+   13. E-MAIL DE PRIORIDADE
+   Janela com a prévia do e-mail.
+   --------------------------------------------------------------------- */
 
 /* Prévia do e-mail de prioridade */
 .dlg-email {
@@ -1963,8 +1858,7 @@ tr.recusada td {
   margin-bottom: 10px;
 }
 
-.em-campo input,
-.em-campo textarea {
+.em-campo input, .em-campo textarea {
   box-sizing: border-box;
   width: 100%;
   font: inherit;
@@ -1998,121 +1892,12 @@ tr.recusada td {
   gap: 8px 10px;
 }
 
-.txt-alerta {
-  color: var(--abx);
-  font-weight: 500;
-}
-
-/* Quadro "Exportar Excel" da Base detalhada */
-.quadro-exportar {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
-  border: 1px solid color-mix(in srgb, var(--pri) 30%, var(--bd));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--pri) 5%, var(--card));
-}
-
-.exp-campos,
-.exp-acoes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px 14px;
-}
-
-.exp-acoes {
-  align-items: center;
-}
-
-.exp-campos input[type="date"] {
-  font-size: 13.5px;
-  padding: 7px 10px;
-}
-
-.exp-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--mu);
-  cursor: pointer;
-}
-
-.exp-check input {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  accent-color: var(--pri);
-}
-
-/* Fornecedores reincidentes: cartões lado a lado */
-.lista-reinc {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 8px;
-}
-
-.lista-reinc .reinc {
-  margin-bottom: 0;
-}
-
-.lista-reinc > p {
-  grid-column: 1 / -1;
-}
-
-/* Botão "Mostrar mais" embaixo da tabela */
-.mais {
-  display: block;
-  margin: 12px auto 0;
-}
-
-/* Selo "Aberta" na coluna Resolução */
-.selo-aberta {
-  display: inline-block;
-  color: var(--abx);
-  background: color-mix(in srgb, var(--abx) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--abx) 35%, transparent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .03em;
-  border-radius: 999px;
-  padding: 1px 9px;
-}
-
-/* Tipo da divergência na tabela, em forma de etiqueta */
-.tag {
-  display: inline-block;
-  font-size: 11.5px;
-  font-weight: 600;
-  border-radius: 999px;
-  padding: 2px 9px;
-  cursor: help;
-}
-
-.tag.com {
-  color: var(--com);
-  background: color-mix(in srgb, var(--com) 12%, transparent);
-}
-
-.tag.tri {
-  color: var(--tri);
-  background: color-mix(in srgb, var(--tri) 14%, transparent);
-}
-
-.tag.nd {
-  color: var(--mu);
-  background: var(--soft);
-  border: 1px dashed var(--bd);
-}
-
 
 /* ---------------------------------------------------------------------
-   9. ABA COMO USAR
+   14. ABA COMO USAR
    --------------------------------------------------------------------- */
-.ajuda p,
-.ajuda li {
+
+.ajuda p, .ajuda li {
   max-width: 75ch; /* linhas curtas ficam mais fáceis de ler */
 }
 
@@ -2125,18 +1910,11 @@ tr.recusada td {
   border-top: 1px solid var(--bd);
 }
 
-code {
-  background: var(--soft);
-  border: 1px solid var(--bd);
-  border-radius: 6px;
-  padding: 1px 6px;
-  font-size: 12.5px;
-}
-
 
 /* ---------------------------------------------------------------------
-   10. UTILITÁRIOS
+   15. UTILITÁRIOS
    --------------------------------------------------------------------- */
+
 .vazio {
   color: var(--mu); /* texto de apoio e mensagens de lista vazia */
 }
@@ -2147,8 +1925,59 @@ code {
 
 
 /* ---------------------------------------------------------------------
-   11. CELULAR
+   16. TELAS PEQUENAS E MOVIMENTO REDUZIDO
+   Ficam no fim para valer sobre as regras de cima.
    --------------------------------------------------------------------- */
+
+/* Até 900px: cada NF da Base vira um cartão (o nome da coluna aparece antes de cada valor); a lista "Precisam de atenção" desce */
+@media (max-width: 900px) {
+  .tab-base colgroup, .tab-base thead {
+    display: none;
+  }
+
+  .tab-base, .tab-base tbody {
+    display: block;
+  }
+
+  .tab-base tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--bd);
+  }
+
+  .tab-base td {
+    display: block;
+    padding: 4px 0;
+    border: 0;
+    background: none !important;
+    box-shadow: none !important;
+  }
+
+  .tab-base td::before {
+    content: attr(data-rot);
+    display: block;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--mu);
+    margin-bottom: 2px;
+  }
+  .tab-base tr.nv-vencido,
+  .tab-base tr.nv-avaliar,
+  .tab-base tr.nv-recusar { background: var(--ab); box-shadow: inset 4px 0 0 var(--abx); }
+  .tab-base tr.nv-ok { box-shadow: inset 4px 0 0 var(--ok); }
+  .tab-base tr.nv-atencao,
+  .tab-base tr.nv-aguardando { box-shadow: inset 4px 0 0 var(--tri); }
+
+  .disp-grade {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Celular */
 @media (max-width: 600px) {
   main {
     padding-top: 12px;
@@ -2173,14 +2002,11 @@ code {
     grid-template-columns: 1fr 1fr;
   }
 
-  .filtros select,
-  .filtros input,
-  .f-cat {
+  .filtros select, .filtros input, .f-cat {
     width: 100%;
     max-width: none;
   }
 
-  .campo:has(> .dias),
   .campo-metrica,
   .campo.datas,
   .campo:has(> .f-cat),
@@ -2196,4 +2022,24 @@ code {
   .kpi b {
     font-size: 24px;
   }
+
+  .filtros > *,
+  .filtros select,
+  .filtros input {
+    min-width: 0;
+  }
+}
+
+/* Celular estreito: uma coluna por cartão */
+@media (max-width: 420px) {
+  .tab-base tr {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Quem pediu menos movimento no sistema: sem o "pulso" dos alertas */
+@media (prefers-reduced-motion: reduce) {
+  .kpi.alerta,
+  .prazo.recusar,
+  .prazo.vencido { animation: none; }
 }
