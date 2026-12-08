@@ -402,6 +402,7 @@ function aplicar(d){
   d.categoria = manual || plan || d.categoriaAuto?.cat || canonCategoria(d.categoriaArquivo) || SEM_CATEGORIA;
   d.categoriaOrigem = d.categoriaManual ? 'manual' : plan ? 'planilha' : d.categoriaAuto?.origem || (d.categoriaArquivo ? 'planilha' : '');
   d.confianca = manual ? { nivel: 'manual', pct: 1, det: 'Escolhida na tela' } : plan ? { nivel: 'alta', pct: 1, det: 'Veio da planilha' }
+    : d.categoriaAuto?.origem === 'programacao' ? { nivel: 'programacao', pct: 1, det: d.categoriaAuto.det || '' } // senha achada na programação: sem nível de confiança
     : d.categoriaAuto ? { nivel: nivelConfianca(d.categoriaAuto.conf), pct: d.categoriaAuto.conf, det: d.categoriaAuto.det || '' } : null;
   d.chamado = d.chamadoManual || '';
   // Status: o desfecho escolhido na tela > o desfecho da planilha (FINALIZADO, RECUSADO) > FIM DIV preenchido > a etapa escolhida na tela
@@ -1645,9 +1646,11 @@ function seletorTipo(d){ // lista de tipo, só para NFs em que a planilha não d
 function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Base detalhada
   const atual = d.categoria === SEM_CATEGORIA ? '' : d.categoria, opc = o => `<option value="${esc(o)}"${o === atual ? ' selected' : ''}>${esc(o)}</option>`;
   const cats = listaCategorias(), naLista = Object.values(cats).some(l => l.includes(atual)), auto = ORIGEM_AUTO[d.categoriaOrigem];
-  const cf = d.confianca, titulo = auto ? `Sugerida ${auto}: ${atual}.\n${NOME_CONF[cf.nivel]} (${pct(cf.pct)}). ${cf.det}.\nEscolha na lista para confirmar ou trocar.` : (atual || 'Escolha a categoria');
+  const cf = d.confianca, prog = d.categoriaOrigem === 'programacao'; // senha achada na programação: categoria certa, sem confiança nem "sugerida"
+  const titulo = prog ? `Pelos itens da senha na programação de agendas: ${atual}.\n${cf.det}.`
+    : auto ? `Sugerida ${auto}: ${atual}.\n${NOME_CONF[cf.nivel]} (${pct(cf.pct)}). ${cf.det}.\nEscolha na lista para confirmar ou trocar.` : (atual || 'Escolha a categoria');
   const selo = auto && cf.nivel === 'baixa' ? '<span class="conf-icone" title="' + esc(titulo) + '" aria-label="Categoria a conferir">⚠</span>' : '';
-  return `<span class="cel-cat">${selo}<select class="sel-cat${auto ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
+  return `<span class="cel-cat">${selo}<select class="sel-cat${auto && !prog ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
     + `<option value="">Escolha a categoria…</option>`
     + (atual && !naLista ? `<optgroup label="${d.categoriaOrigem === 'planilha' ? 'Da planilha' : 'Outras'}">${opc(atual)}</optgroup>` : '') // valor fora da lista
     + Object.entries(cats).map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(opc).join('')}</optgroup>`).join('')
