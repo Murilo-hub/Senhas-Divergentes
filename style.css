@@ -327,7 +327,7 @@ summary:focus-visible {
   min-width: 0;
 }
 
-/* Caminhão (desenho em SVG no index.html). O logo vai no baú: arquivo img/logo-assai.png.
+/* Caminhão (desenho em SVG no index.html). O logo vai no baú: arquivo logo-assai.png, ao lado do index.html.
    Sem o arquivo, o baú mostra "SD". Para mudar o tamanho, altere a largura (a altura acompanha). */
 .caminhao {
   position: relative;
@@ -347,19 +347,21 @@ summary:focus-visible {
 .caminhao .bau {
   position: absolute;
   left: 3.2%;
-  top: 7.6%;
+  top: 3%;
   width: 62.9%;
-  height: 54.5%;
+  height: 60.6%;
   display: grid;
   place-items: center;
-  padding: 4px 6px;
+  padding: 2px 4px;
   box-sizing: border-box;
 }
 
 .caminhao .bau img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain; /* o logo inteiro cabe no baú, sem distorcer */
 }
 
 .caminhao .bau span {

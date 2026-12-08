@@ -1,5 +1,0 @@
-Coloque aqui o logo oficial do Assaí com o nome logo-assai.png
-(de preferência PNG com fundo transparente, na horizontal).
-
-Ele aparece no baú do caminhão, no topo do painel.
-Sem o arquivo, o baú mostra "SD".
