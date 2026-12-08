@@ -26,8 +26,9 @@
    --bg    fundo da página        --card  fundo dos painéis
    --tx    texto principal        --mu    texto secundário
    --bd    bordas                 --soft  fundos suaves (trilhas, etiquetas)
-   --pri   cor principal (abas, botão principal, destaques)
-   --com   divergências comerciais        --tri   divergências tributárias
+   Cores do Assaí: --pri (azul), --amarelo e --abx (vermelho); --azul-esc é o fundo do cabeçalho.
+   --pri   cor principal (abas, botões, destaques)
+   --com   divergências comerciais (azul) --tri   divergências tributárias (âmbar)
    --ok    indicadores positivos (tempo médio, banco conectado)
    --chk   status "Resolvida"
    --ab    fundo das linhas fora do prazo --abx   alerta (faixa lateral, selos, recusas)
@@ -41,13 +42,15 @@
   --mu:    #667085;
   --bd:    #e6e9f0;
   --soft:  #f2f4f8;
-  --pri:   #4f46e5;
-  --com:   #0891b2;
-  --tri:   #d97706;
+  --pri:   #0b4ea2;
+  --azul-esc: #062d63;
+  --amarelo: #ffc20e;
+  --com:   #1976d2;
+  --tri:   #e08600;
   --ok:    #059669;
   --chk:   #22c55e;
-  --ab:    #fff5f5;
-  --abx:   #e11d48;
+  --ab:    #fff4f5;
+  --abx:   #e4002b;
   --sombra:  0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
   --sombra2: 0 12px 32px -8px rgba(16, 24, 40, .18), 0 4px 8px -4px rgba(16, 24, 40, .08);
   --raio: 14px;
@@ -68,13 +71,15 @@
     --mu:    #94a3b8;
     --bd:    #1f2a3d;
     --soft:  #172033;
-    --pri:   #818cf8;
-    --com:   #22d3ee;
-    --tri:   #fbbf24;
+    --pri:   #5b9cf5;
+    --azul-esc: #0a2550;
+    --amarelo: #ffc20e;
+    --com:   #64b5f6;
+    --tri:   #ffc233;
     --ok:    #34d399;
     --chk:   #22c55e;
     --ab:    #2a1218;
-    --abx:   #fb7185;
+    --abx:   #ff5a6e;
     --sombra:  0 1px 2px rgba(0, 0, 0, .3);
     --sombra2: 0 12px 32px -8px rgba(0, 0, 0, .6);
     color-scheme: dark;
@@ -89,13 +94,15 @@
   --mu:    #94a3b8;
   --bd:    #1f2a3d;
   --soft:  #172033;
-  --pri:   #818cf8;
-  --com:   #22d3ee;
-  --tri:   #fbbf24;
+  --pri:   #5b9cf5;
+  --azul-esc: #0a2550;
+  --amarelo: #ffc20e;
+  --com:   #64b5f6;
+  --tri:   #ffc233;
   --ok:    #34d399;
   --chk:   #22c55e;
   --ab:    #2a1218;
-  --abx:   #fb7185;
+  --abx:   #ff5a6e;
   --sombra:  0 1px 2px rgba(0, 0, 0, .3);
   --sombra2: 0 12px 32px -8px rgba(0, 0, 0, .6);
   color-scheme: dark;
@@ -272,13 +279,46 @@ summary:focus-visible {
 
 /* Linha do topo: marca à esquerda, banco e botão principal à direita */
 .topo {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   margin-bottom: 18px;
+  padding: 14px 20px 18px;
+  border-radius: var(--raio);
+  color: #fff;
+  background:
+    radial-gradient(600px 220px at 85% -40%, rgba(255, 255, 255, .16), transparent 70%),
+    linear-gradient(115deg, var(--azul-esc), #0b4ea2 55%, #1565c0);
+  box-shadow: 0 10px 28px -14px rgba(6, 45, 99, .7);
 }
+
+/* Filete amarelo e vermelho embaixo da faixa azul, nas cores do Assaí */
+.topo::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  border-radius: 0 0 var(--raio) var(--raio);
+  background: linear-gradient(90deg, var(--amarelo) 0 62%, var(--abx) 62% 100%);
+}
+
+.topo h1 { color: #fff; font-size: 21px; }
+.topo .sub { color: rgba(255, 255, 255, .78); }
+
+/* No cabeçalho, o botão principal fica amarelo com texto azul */
+.topo .primario {
+  background: var(--amarelo);
+  border-color: var(--amarelo);
+  color: var(--azul-esc);
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45);
+}
+
+.topo .primario:hover { background: #ffd24a; }
 
 .marca {
   display: flex;
@@ -287,21 +327,50 @@ summary:focus-visible {
   min-width: 0;
 }
 
-/* Quadradinho com as iniciais */
-.logo {
+/* Caminhão (desenho em SVG no index.html). O logo vai no baú: arquivo img/logo-assai.png.
+   Sem o arquivo, o baú mostra "SD". Para mudar o tamanho, altere a largura (a altura acompanha). */
+.caminhao {
+  position: relative;
+  flex: none;
+  width: 140px;
+  aspect-ratio: 124 / 66;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .28));
+}
+
+.caminhao svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Área do baú onde fica o logo (mesma posição do retângulo branco do desenho) */
+.caminhao .bau {
+  position: absolute;
+  left: 3.2%;
+  top: 7.6%;
+  width: 62.9%;
+  height: 54.5%;
   display: grid;
   place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  color: #fff;
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: .02em;
-  background: linear-gradient(135deg, var(--pri), color-mix(in srgb, var(--pri) 55%, #06b6d4));
-  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--pri) 70%, transparent);
+  padding: 4px 6px;
+  box-sizing: border-box;
 }
+
+.caminhao .bau img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.caminhao .bau span {
+  display: none;
+  font-weight: 800;
+  font-size: 19px;
+  letter-spacing: .04em;
+  color: #0b4ea2;
+}
+
+.caminhao.sem-logo .bau span { display: block; }
 
 .acoes {
   display: flex;
@@ -787,6 +856,22 @@ button.kpi:hover {
 @keyframes pulso {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--abx) 0%, transparent); }
   50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--abx) 18%, transparent); }
+}
+
+/* Indicadores com uma faixa em cima na cor de cada um */
+.kpi:not(.sel) { border-top: 3px solid var(--cor); }
+
+/* Título de cada quadro com um traço amarelo à esquerda (cor do Assaí) */
+.painel > h2::before,
+.painel > .bar > h2::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 1em;
+  margin-right: 8px;
+  border-radius: 2px;
+  vertical-align: -2px;
+  background: var(--amarelo);
 }
 
 /* Cartão que agrupa cada bloco de conteúdo */
@@ -1713,7 +1798,7 @@ tr.recusada td {
 
 .prazo.ok { color: var(--ok);  background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .prazo.atencao, .prazo.aguardando { color: var(--tri); background: color-mix(in srgb, var(--tri) 15%, transparent); }
-.prazo.avaliar { color: #fff; background: var(--tri); }
+.prazo.avaliar { color: #2a1700; background: var(--tri); }
 .prazo.vencido { color: #fff; background: var(--abx); animation: pulso 2s ease-in-out infinite; }
 .prazo.recusar { color: #fff; background: color-mix(in srgb, var(--abx) 80%, #000); animation: pulso 1.2s ease-in-out infinite; }
 
@@ -1985,6 +2070,14 @@ tr.sem-lig td {
 
   .sub {
     display: none;
+  }
+
+  .topo {
+    padding: 12px 14px 16px;
+  }
+
+  .caminhao {
+    width: 92px;
   }
 
   .acoes {
