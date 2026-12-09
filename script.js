@@ -1628,6 +1628,38 @@ function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de re
     .sort((a,b) => b.valor - a.valor).slice(0, CONFIG.TOP_N);
   lista.semInicio = semInicio; return lista;
 }
+// ----- Escolher os gráficos do Painel -----
+// Cada gráfico é achado pelo id de um elemento dentro do quadro dele. O que fica escondido é lembrado neste computador.
+const CHAVE_GRAFICOS = 'painel-senhas-graficos';
+const GRAFICOS = [ // [chave, nome na lista, id dentro do quadro]
+  ['forn', 'Fornecedores e tempo de resolução', 'pForn'],
+  ['disp', 'Fornecedores: quantidade × tempo médio', 'pDisp'],
+  ['tend', 'Evolução das divergências', 'pTend'],
+  ['dias', 'Divergências por dia da semana', 'pDias'],
+  ['abertura', 'Horário de abertura × tempo de resolução', 'pAbertura'],
+  ['horas', 'Horário de abertura dos chamados', 'pHoras'],
+  ['reinc', 'Fornecedores reincidentes', 'pReinc'],
+  ['catcom', 'Tempo por categoria: comerciais', 'pCom'],
+  ['cattri', 'Tempo por categoria: tributárias', 'pTri']
+];
+let GRAF_OCULTOS = new Set(lerSalvo(CHAVE_GRAFICOS).ocultos || []);
+function aplicarGraficos(){ // esconde os quadros desmarcados e atualiza o botão "Gráficos (7 de 9)"
+  for(const [k, , id] of GRAFICOS) $(id)?.closest('.painel')?.classList.toggle('oculto', GRAF_OCULTOS.has(k));
+  const nota = $('pCom')?.closest('.grid')?.nextElementSibling; // explicação do tempo médio por categoria
+  if(nota?.classList.contains('nota-mini')) nota.classList.toggle('oculto', GRAF_OCULTOS.has('catcom') && GRAF_OCULTOS.has('cattri'));
+  $('resumoGraficos').textContent = `Gráficos (${GRAFICOS.length - GRAF_OCULTOS.size} de ${GRAFICOS.length})`;
+}
+function desenharEscolhaGraficos(){ // lista com uma caixa de marcar por gráfico
+  $('listaGraficos').innerHTML = GRAFICOS.map(([k, nome]) => `<label><input type="checkbox" data-grafico="${k}"${GRAF_OCULTOS.has(k) ? '' : ' checked'}> ${esc(nome)}</label>`).join('')
+    + '<div class="graf-acoes"><button type="button" class="link" data-graficos="todos">Mostrar todos</button><button type="button" class="link" data-graficos="nenhum">Esconder todos</button></div>';
+}
+function salvarGraficos(){ gravarSalvo({ ocultos: [...GRAF_OCULTOS] }, CHAVE_GRAFICOS); aplicarGraficos(); }
+$('listaGraficos').onchange = e => { const k = e.target.dataset?.grafico; if(!k) return;
+  if(e.target.checked) GRAF_OCULTOS.delete(k); else GRAF_OCULTOS.add(k); salvarGraficos(); };
+$('listaGraficos').onclick = e => { const v = e.target.dataset?.graficos; if(!v) return;
+  GRAF_OCULTOS = new Set(v === 'todos' ? [] : GRAFICOS.map(g => g[0])); desenharEscolhaGraficos(); salvarGraficos(); };
+document.addEventListener('click', e => { const g = document.querySelector('.escolher-graficos[open]'); if(g && !g.contains(e.target)) g.open = false; }); // fecha ao clicar fora
+desenharEscolhaGraficos(); aplicarGraficos();
 
 /* =====================================================================
    16. ABA BASE DETALHADA
@@ -1700,7 +1732,7 @@ function desenharBase(){ // tabela da Base detalhada: busca, ordem por urgência
 const IDS_FILTROS = ['fCD', 'fPeriodo', 'fDe', 'fAte', 'fTurno', 'fCat', 'fSit', 'fForn'];
 let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba e filtros), para o botão "Voltar"
 const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
-const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ajuda: 'Como usar' }; // 
+const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ia: 'Perguntas', ajuda: 'Como usar' };
 function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; } // troca de aba pelo código (sem apagar o "Voltar")
 function irParaBase(sit, forn, rotulo){ // atalho dos indicadores, fornecedores e reincidentes: guarda a tela atual, filtra e abre a Base detalhada
   VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), rotulo };
@@ -1726,14 +1758,25 @@ function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e q
   const vs = todas(), conta = o => vs.filter(d => d.categoriaOrigem === o).length;
   $('resumoProdutos').innerHTML = PRODUTOS.total ? `<b>${esc(PRODUTOS.nome)}</b>: ${PRODUTOS.total} produtos de ${PRODUTOS.porForn.size} fornecedores.`
     + (PRODUTOS.colunas ? `<br><span class="mini">Colunas usadas: ${esc(PRODUTOS.colunas)}</span>` : '') : 'Nenhum arquivo de produtos carregado.';
-  // Fornecedores da base x arquivo: com quem cada um foi ligado e quem ficou de fora
-  const porForn = new Map(); for(const d of vs){ const f = nomeForn(d); if(!porForn.has(f)) porForn.set(f, { n: 0, d }); porForn.get(f).n++; }
-  const ligados = [], fora = [];
-  if(PRODUTOS.total) for(const [f, { n, d }] of porForn){ const c = categoriaDoCadastro(f, d.cnpj); (c?.cat ? ligados : fora).push({ f, n, c }); }
+    // Fornecedores da base x arquivo: com quem cada um foi ligado. Quem não está no arquivo, mas já tem categoria
+  // (por uma regra ou escolhida em todas as NFs dele), deixa de aparecer como pendente.
+  const porForn = agrupar(vs, nomeForn), ligados = [], resolvidos = [], fora = [];
+  if(PRODUTOS.total) for(const [f, l] of porForn){
+    const n = l.length, c = categoriaDoCadastro(f, l[0].cnpj);
+    if(c?.cat){ ligados.push({ f, n, c }); continue; }
+    const r = regraDoFornecedor(f) || regraDoFornecedor(l[0].fornecedor), comCat = l.filter(d => d.categoria !== SEM_CATEGORIA);
+    if(r || comCat.length === n) resolvidos.push({ f, n, cat: r ? canonCategoria(r.cat) : maisFrequente(contar(comCat, d => d.categoria)), como: r ? 'pela regra' : 'escolhida nas NFs' });
+    else fora.push({ f, n });
+  }
   $('ligacaoForn').classList.toggle('hidden', !PRODUTOS.total || !porForn.size);
-  $('resumoLigacao').textContent = `${ligados.length} de ${porForn.size} fornecedores da base foram encontrados no arquivo de produtos.` + (fora.length ? ' Os que faltam podem ganhar uma regra abaixo.' : '');
-  $('corpoLigacao').innerHTML = [...fora.sort((a, b) => b.n - a.n), ...ligados.sort((a, b) => b.n - a.n)].map(x => `<tr class="${x.c ? '' : 'sem-lig'}"><td>${esc(x.f)}</td><td>${x.n}</td>`
-    + (x.c ? `<td>${esc(x.c.nome)}</td><td>${esc(x.c.cat)}</td>` : `<td colspan="2"><span class="selo-aberta">Não encontrado</span> <button type="button" class="link" data-criar-regra="${esc(x.f)}">Criar regra</button></td>`) + '</tr>').join('');
+  $('resumoLigacao').textContent = `${ligados.length} de ${porForn.size} fornecedores da base foram encontrados no arquivo de produtos`
+    + (resolvidos.length ? `; ${resolvidos.length} ${resolvidos.length === 1 ? 'não está no arquivo, mas já tem' : 'não estão no arquivo, mas já têm'} categoria` : '') + '.'
+    + (fora.length ? ` ${fora.length} ainda sem categoria: podem ganhar uma regra abaixo.` : '');
+  const linhaLigacao = x => `<tr class="${x.c || x.cat ? '' : 'sem-lig'}"><td>${esc(x.f)}</td><td>${x.n}</td>`
+    + (x.c ? `<td>${esc(x.c.nome)}</td><td>${esc(x.c.cat)}</td>`
+      : x.cat ? `<td><span class="vazio">Não está no arquivo</span></td><td>${esc(x.cat)} <small class="vazio">(${x.como})</small></td>`
+      : `<td colspan="2"><span class="selo-aberta">Não encontrado</span> <button type="button" class="link" data-criar-regra="${esc(x.f)}">Criar regra</button></td>`) + '</tr>';
+  $('corpoLigacao').innerHTML = [...fora.sort((a, b) => b.n - a.n), ...resolvidos.sort((a, b) => b.n - a.n), ...ligados.sort((a, b) => b.n - a.n)].map(linhaLigacao).join('');
   $('btnTirarProdutos').classList.toggle('hidden', !PRODUTOS.total);
   const origens = ['programacao', 'pedido', 'aprendido', 'historico', 'regra', 'cadastro'], auto = origens.reduce((a, o) => a + conta(o), 0);
   $('resumoAuto').textContent = !vs.length ? '' : `Categoria automática em ${auto} de ${vs.length} NFs: ${conta('programacao')} pelos itens da senha, ${conta('pedido')} pelo pedido, `
@@ -1900,7 +1943,7 @@ function exportarExcel(){ // botão "Gerar planilha" (sem a biblioteca do Excel,
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
   if(!TROCA_PROGRAMADA && VOLTAR && b.dataset.aba !== 'base'){ VOLTAR = null; desenharVoltar(); } // trocou de aba por conta própria: o "Voltar" deixa de valer
   document.querySelectorAll('.tab').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
-  ['painel','base','categorias','ajuda'].forEach(a => $('aba-' + a).classList.toggle('hidden', a !== b.dataset.aba));
+  ['painel','base','categorias','ia','ajuda'].forEach(a => $('aba-' + a).classList.toggle('hidden', a !== b.dataset.aba));
   $('filtros').classList.toggle('hidden', !['painel','base'].includes(b.dataset.aba)); // filtros só no Painel e na Base detalhada
 });
 
@@ -2017,3 +2060,136 @@ setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém
   if(!todas().length) return; novoCiclo(); desenharPainel();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }, 30000);
+
+/* =====================================================================
+22. ABA PERGUNTAS
+   Busca local por pergunta, sem IA externa e sem sair do navegador.
+   ===================================================================== */
+function zeros(x){ return String(x).replace(/^0+/, ''); }
+
+function findSenha(n){
+  const z = zeros(n);
+  return z ? todas().filter(d => zeros(d.senha) === z) : [];
+}
+
+function tempoRegistro(d, agora){
+  const h = horas(d);
+  if(h != null) return h;
+  const ini = inicioDe(d);
+  return (!d.encerrada && ini) ? Math.max(0, (agora - ini) / 36e5) : null;
+}
+
+function answerRow(d, want, agora){
+  const t = tempoRegistro(d, agora);
+  const L = [`Senha ${d.senha} · ${nomeForn(d)}${d.nf ? ' · NF ' + d.nf : ''}${d.cdCod ? ' · CD ' + nomeDoCD(d.cdCod) : ''}`];
+  const st = d.encerrada
+    ? `${STATUS[d.status]}${d.resolucao ? ' em ' + dataHoraBR(d.resolucao) : ''}`
+    : `em aberto (${STATUS[d.status]})`;
+
+  if(want.tempo){
+    if(t != null){
+      const ini = inicioDe(d);
+      L.push(`Tempo de divergência (${NOME_TIPO[d.tipo].toLowerCase()}): ${hh(t)} — ${st}${ini ? ', início em ' + dataHoraBR(ini) : ''}.`);
+    } else {
+      L.push(`Tempo de divergência: não foi possível calcular (sem horário de início na base) — ${st}.`);
+    }
+  }
+
+  if(want.motivo){
+    const desc = d.descricao
+      ? ` — "${d.descricao}" (motivo: ${d.motivo})`
+      : ' (a base não trouxe texto detalhado em DIVERGÊNCIA DOS PEDIDOS)';
+    L.push(`Tipo da divergência: ${NOME_TIPO[d.tipo].toLowerCase()}${desc}.`);
+  }
+
+  if(d.chamado) L.push(`Chamado: nº ${d.chamado}.`);
+  return L.join('\n');
+}
+
+function answerQ(q){
+  const lista = todas(), agora = new Date();
+  if(!lista.length) return 'Carregue a base do dia (ou entre no banco) para consultar.';
+  const t = norm(q);
+  const nums = (q.match(/\d[\d.\-\/]*\d|\d/g) || [])
+    .map(x => x.replace(/[^\d]/g, ''))
+    .filter(x => x.length >= 3);
+
+  let want = {
+    tempo: /tempo|maior|demor|quanto|hora|dura|parad|aberto|atras/.test(t),
+    motivo: /motivo|razao|causa|porque|por que|tipo|comercial|tributari|qual a divergencia/.test(t)
+  };
+  if(!want.tempo && !want.motivo) want = { tempo: true, motivo: true };
+
+  const out = [], seen = new Set();
+  for(const n of nums){
+    const z = zeros(n);
+    if(seen.has(z)) continue;
+    seen.add(z);
+    const rows = findSenha(n);
+    if(!rows.length){
+      out.push(`Senha ${n} não encontrada na visão atual (${VISAO === 'hist' && BANCO.ok ? 'Histórico completo' : 'Base carregada'}). Só entram senhas com divergência; confira o número ou o período.`);
+      continue;
+    }
+    const ordenadas = [...rows].sort((a, b) => (tempoRegistro(b, agora) ?? -1) - (tempoRegistro(a, agora) ?? -1));
+    out.push(ordenadas.slice(0, 6).map(r => answerRow(r, want, agora)).join('\n\n')
+      + (ordenadas.length > 6 ? `\n\n(Mais ${ordenadas.length - 6} linhas dessa senha na Base detalhada.)` : ''));
+  }
+  if(out.length) return out.join('\n\n———\n\n');
+
+  if(q.includes('[número da senha]') || (/senha/.test(t) && !/(qual|que|quais) senha|senha com|senhas/.test(t))){
+    return 'Falta o número da senha. Digite o número no lugar de [número da senha] e clique em Perguntar.';
+  }
+
+  if(/mais antiga|maior tempo|mais tempo|mais demor|mais parad/.test(t)){
+    let best = null;
+    for(const d of lista){
+      if(d.encerrada) continue;
+      const th = tempoRegistro(d, agora);
+      if(th != null && (!best || th > best.th)) best = { d, th };
+    }
+    if(best){
+      const ini = inicioDe(best.d);
+      return `A divergência em aberto mais antiga é a ${NOME_TIPO[best.d.tipo].toLowerCase()} da senha ${best.d.senha} (${nomeForn(best.d)}): ${hh(best.th)}${ini ? ' desde ' + dataHoraBR(ini) : ''}.`;
+    }
+    return 'Não há divergências em aberto com horário de início na visão atual.';
+  }
+
+  return 'Não identifiquei o número da senha na sua pergunta. Escreva o número da senha na pergunta, por exemplo: “Qual o maior tempo de divergência da senha” seguido do número.';
+}
+
+function aiAsk(){
+  const inp = $('aiQ'), out = $('aiOut');
+  if(!inp || !out) return;
+  const q = inp.value.trim().slice(0, 300);
+  if(!q) return;
+  out.className = 'aiout';
+  out.textContent = answerQ(q) + (!BASE_REAL && VISAO === 'base' && CONFIG.CSV_INICIAL.trim()
+    ? '\n\n(Base de exemplo: carregue a base do dia para consultar dados reais.)' : '');
+}
+
+const PH = '[número da senha]';
+function renderAiEx(){
+  const el = $('aiEx');
+  if(!el) return;
+  el.innerHTML = [
+    `Qual o maior tempo de divergência da senha ${PH}?`,
+    `Qual o motivo da divergência da senha ${PH}?`,
+    'Qual a divergência em aberto mais antiga?'
+  ].map(t => `<button type="button" data-q="${esc(t)}">${esc(t)}</button>`).join('');
+}
+renderAiEx();
+
+$('aiEx')?.addEventListener('click', e => {
+  const b = e.target.closest('button[data-q]');
+  if(!b) return;
+  const q = b.getAttribute('data-q'), inp = $('aiQ'), k = q.indexOf(PH);
+  inp.value = q;
+  if(k < 0){ aiAsk(); return; }
+  inp.focus();
+  inp.setSelectionRange(k, k + PH.length);
+  $('aiOut').className = 'aiout';
+  $('aiOut').textContent = `Digite o número da senha no lugar de ${PH} e clique em Perguntar.`;
+});
+
+$('aiGo')?.addEventListener('click', aiAsk);
+$('aiQ')?.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); aiAsk(); } });
