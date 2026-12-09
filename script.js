@@ -22,6 +22,8 @@
    19. EXPORTAR PARA EXCEL
    20. EVENTOS (cliques e mudanças na tela)
    21. INÍCIO
+   22. ABA CONSULTAR SENHA
+   23. CAPTURA DE TELA
 */
 
 /* =====================================================================
@@ -2175,3 +2177,67 @@ $('aiEx')?.addEventListener('click', e => {
 
 $('aiGo')?.addEventListener('click', aiAsk);
 $('aiQ')?.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); aiAsk(); } });
+
+/* =====================================================================
+   23. CAPTURA DE TELA
+   O botão "Capturar tela" gera uma imagem (PNG) da aba atual, com o cabeçalho e os filtros,
+   e abre a prévia para salvar ou copiar (e colar no e-mail ou no Teams).
+   Usa a biblioteca html-to-image, baixada só no primeiro clique (precisa de internet).
+   ===================================================================== */
+const LIB_CAPTURA = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js';
+let CAPTURA = null; // { blob, url, nome } da última imagem gerada
+function carregarLibCaptura(){ // baixa a biblioteca de captura uma vez só
+  if(window.htmlToImage) return Promise.resolve();
+  return new Promise((ok, erro) => { const s = document.createElement('script'); s.src = LIB_CAPTURA; s.onload = ok;
+    s.onerror = () => { s.remove(); erro(new Error('não foi possível baixar a ferramenta de captura (confira a internet)')); }; document.head.appendChild(s); });
+}
+// O que fica de fora da cópia (não aparece na imagem e deixaria a captura lenta): abas escondidas, listas de sugestões,
+// opções não escolhidas das listas, linhas da tabela abaixo da área visível, os botões de captura e de gráficos e o quadro do banco.
+function entraNaCaptura(n){
+  if(n.nodeType !== 1) return true;
+  if(n.id === 'btnCap' || n.tagName === 'DATALIST' || ['hidden', 'banco-pop', 'barra-graficos'].some(c => n.classList.contains(c))) return false;
+  if(n.tagName === 'OPTION') return n.selected;
+  if(n.tagName === 'OPTGROUP') return !!n.querySelector('option:checked');
+  if(n.tagName === 'TR' && n.parentElement?.tagName === 'TBODY'){ const w = n.closest('.tab-wrap'); if(w && n.offsetTop > w.clientHeight) return false; } // a cópia sai com a tabela no começo
+  return true;
+}
+async function gerarImagem(){ // imagem do <main>: cabeçalho, filtros e a aba aberta (a aba inteira, não só o que cabe na tela)
+  const opcoes = { pixelRatio: Math.min(2, window.devicePixelRatio || 1), filter: entraNaCaptura,
+    backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff',
+    imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }; // imagem que não carregar vira um espaço vazio
+  const tentativas = [opcoes, { ...opcoes, skipFonts: true }, // 2ª: sem embutir a fonte (usa a do sistema)
+    { ...opcoes, skipFonts: true, filter: n => entraNaCaptura(n) && n.tagName !== 'IMG' }]; // 3ª: sem o logo (aberto direto do computador, o navegador não deixa ler a imagem)
+  for(const [i, op] of tentativas.entries()){
+    try{ const blob = await htmlToImage.toBlob(document.querySelector('main'), op); if(blob) return { blob, semLogo: i === 2 }; }
+    catch(e){ if(i === tentativas.length - 1) throw new Error(e?.message || 'o navegador recusou montar a imagem'); }
+  }
+}
+async function capturarTela(){
+  const aba = abaAtual(), agora = new Date();
+  fecharCaptura(); $('capTab').textContent = NOME_ABA[aba] || aba; $('capMsg').textContent = 'Gerando a imagem…';
+  $('capSave').disabled = $('capCopy').disabled = true; $('dlgCaptura').showModal();
+  try{
+    await carregarLibCaptura();
+    const { blob, semLogo } = await gerarImagem();
+    const hora = String(agora.getHours()).padStart(2, '0') + 'h' + String(agora.getMinutes()).padStart(2, '0');
+    CAPTURA = { blob, url: URL.createObjectURL(blob), nome: `senhas-divergentes-${aba}-${dataCampo(agora)}-${hora}.png` };
+    $('capImg').src = CAPTURA.url; $('capSave').disabled = $('capCopy').disabled = false;
+    $('capMsg').textContent = 'Pronto. Salve a imagem ou copie para colar (Ctrl+V) no e-mail ou no Teams.'
+      + (semLogo ? ' (Abrindo o arquivo direto do computador, o logo fica de fora; no site publicado ele aparece.)' : '');
+  } catch(e){ console.error(e); $('capMsg').textContent = 'Não foi possível gerar a imagem: ' + (e?.message || e) + '.'; }
+}
+async function copiarCaptura(){ // copiar imagem só funciona no site publicado (https), não abrindo o arquivo direto do computador
+  if(!CAPTURA) return;
+  if(!navigator.clipboard?.write || !window.ClipboardItem){ $('capMsg').textContent = 'Este navegador não deixa copiar imagens daqui. Use "Salvar imagem".'; return; }
+  try{ await navigator.clipboard.write([new ClipboardItem({ 'image/png': CAPTURA.blob })]); $('capMsg').textContent = 'Imagem copiada. Cole com Ctrl+V no e-mail ou no Teams.'; }
+  catch(e){ $('capMsg').textContent = 'O navegador não deixou copiar a imagem. Use "Salvar imagem".'; }
+}
+function fecharCaptura(){ // apaga a imagem anterior da memória
+  if(CAPTURA?.url) URL.revokeObjectURL(CAPTURA.url);
+  CAPTURA = null; $('capImg').removeAttribute('src');
+}
+$('btnCap').onclick = capturarTela;
+$('capSave').onclick = () => { if(CAPTURA) baixar(CAPTURA.blob, CAPTURA.nome); };
+$('capCopy').onclick = copiarCaptura;
+$('capClose').onclick = () => $('dlgCaptura').close();
+$('dlgCaptura').addEventListener('close', fecharCaptura);
