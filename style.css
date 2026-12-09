@@ -1270,7 +1270,7 @@ button.kpi:hover {
 
 /* ---------------------------------------------------------------------
    10. PAINEL: GRÁFICOS
-   Evolução (colunas), dias da semana, quantidade × tempo, horário de abertura e reincidentes.
+   Evolução (colunas), dias da semana, quantidade × tempo e horário de abertura.
    --------------------------------------------------------------------- */
 
 /* Gráfico "Evolução das divergências": uma coluna por dia (ou semana), empilhada por tipo */
@@ -1489,64 +1489,6 @@ button.kpi:hover {
 }
 
 .rot-b {
-  color: var(--mu);
-}
-
-.lista-reinc {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 8px;
-}
-
-.lista-reinc > p {
-  grid-column: 1 / -1;
-}
-
-/* Fornecedores reincidentes: cartões lado a lado; cada um é um botão que filtra pelo fornecedor */
-.reinc {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 2px 10px;
-  width: 100%;
-  text-align: left;
-  margin-bottom: 8px;
-  padding: 9px 12px;
-  box-shadow: none;
-}
-
-.reinc:last-child {
-  margin-bottom: 0;
-}
-
-.lista-reinc .reinc {
-  margin-bottom: 0;
-}
-
-.r-forn {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.r-mot {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--pri);
-  background: color-mix(in srgb, var(--pri) 10%, transparent);
-  border-radius: 999px;
-  padding: 1px 9px;
-  align-self: center;
-}
-
-.reinc b {
-  color: var(--abx);
-  font-variant-numeric: tabular-nums;
-}
-
-.r-det {
-  grid-column: 1 / -1;
-  font-size: 12px;
   color: var(--mu);
 }
 

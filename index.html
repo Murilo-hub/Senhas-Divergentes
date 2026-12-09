@@ -157,7 +157,6 @@
     <div id="pHoras"></div>
     <div id="pAberturaCat" class="tabela-rolavel"></div>
   </div>
-  <div class="painel"><h2>Fornecedores reincidentes</h2><p class="vazio legenda-mini">Mesmo motivo várias vezes no período filtrado. Clique para ver as NFs do fornecedor.</p><div id="pReinc" class="lista-reinc"></div></div>
   <div class="grid">
     <div class="painel"><h2>Tempo médio de resolução por categoria: comerciais</h2><div id="pCom"></div></div>
     <div class="painel"><h2>Tempo médio de resolução por categoria: tributárias</h2><div id="pTri"></div></div>
@@ -338,7 +337,6 @@
       <li><b>NFs com divergência</b>: resolvidas / total (ex.: 9/15 = 9 resolvidas de 15 NFs que tiveram divergência). Clique para ver as resolvidas.</li>
       <li><b>Em aberto</b>: NFs que não estão Resolvidas nem Recusadas (e sem <code>FIM DIV</code> na planilha). <b>Fora do prazo</b>: as que precisam de prioridade, de avaliação de recusa ou de recusa. Clique no indicador para ver a lista.</li>
       <li><b>Evolução das divergências</b>: quantas NFs divergentes por dia (ou por semana, em períodos longos), separadas em comerciais e tributárias, e a comparação dos últimos 7 dias com os 7 anteriores. O quadro <b>Divergências por dia da semana</b> mostra a média de cada dia da semana no período.</li>
-      <li><b>Fornecedores reincidentes</b>: o texto de DIVERGÊNCIA DOS PEDIDOS vira um motivo padrão (Preço, Quantidade, ICMS / ST, NCM...), e aparece o fornecedor com o mesmo motivo 3 vezes ou mais no período filtrado. Os motivos e as palavras de cada um ficam em <code>MOTIVOS</code> no <code>CONFIG</code>.</li>
     </ul>
     <h3>Prazos, prioridade e recusa</h3>
     <p>O prazo conta a partir do início do chamado (<code>INI DIV</code> da planilha; sem ele, a hora em que o status virou Chamado aberto; sem ela, a agenda). <b>Comercial: 1 hora. Tributária: 3 horas</b>, contadas só no horário comercial (08h às 18h, de segunda a sexta, sem feriados): fora dele o prazo fica parado e a coluna Prazo mostra “parado fora do expediente”. Passou disso sem solução, a NF fica vermelha com <b>Pedir prioridade</b>. Depois de pedir prioridade, de 30 minutos a 1 hora sem solução, ela mostra <b>Avaliar recusa</b> e depois <b>Recusar NF</b>. O indicador <b>Fora do prazo</b>, no Painel, mostra quantas NFs precisam de ação. O painel atualiza os prazos sozinho a cada 30 segundos.</p>

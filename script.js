@@ -96,7 +96,6 @@ const CONFIG = {
   },
   // Confiança da categoria automática: parte dos produtos do fornecedor (ou das escolhas do time) na categoria sugerida
   CONFIANCA: { alta: 0.8, media: 0.6 },   // 80% ou mais: alta; de 60% a 80%: média; abaixo de 60%: "⚠ Conferir"
-  REINCIDENCIA_MIN: 3,          // fornecedor com o mesmo motivo tantas vezes (no período filtrado) aparece como reincidente
   // Turnos do filtro do topo, pela hora da DATA/HORA AGENDA. Quando fim é menor que ini, o turno passa da meia-noite.
   TURNOS: [
     { nome: '1º turno (06h às 14h)', ini: 6,  fim: 14 },
@@ -1390,7 +1389,7 @@ function desenharMetrica(){ document.querySelectorAll('#fMetrica button').forEac
 /* =====================================================================
    15. ABA PAINEL
    Indicadores, fornecedores e tempo de resolução, gráfico quantidade × tempo, evolução,
-   dias da semana, horário de abertura, reincidentes e categorias mais demoradas.
+   dias da semana, horário de abertura e categorias mais demoradas.
    ===================================================================== */
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
@@ -1428,7 +1427,7 @@ function desenharPainel(){ // aba Painel inteira
       + (c.semInicio ? `<p class="vazio nota-mini">${c.semInicio} ${c.semInicio === 1 ? 'chamado resolvido sem horário de início ficou' : 'chamados resolvidos sem horário de início ficaram'} fora da média.</p>` : '');
   }
   $('rotMetricaCat').textContent = NOME_METRICA[METRICA];
-  desenharTendencia(dv); desenharDiasSemana(dv); desenharAbertura(dv); desenharReincidentes(dv);
+  desenharTendencia(dv); desenharDiasSemana(dv); desenharAbertura(dv);
 }
 
 // ----- Fornecedores e tempo de resolução -----
@@ -1602,21 +1601,7 @@ function desenharAbertura(dv){ // horário de abertura do chamado × tempo de re
     + '<p class="vazio legenda-mini">Tempo útil médio por categoria e faixa de abertura (quantidade de chamados entre parênteses). Passe o mouse para ver o tempo corrido.</p>';
 }
 
-// ----- Reincidentes e categorias mais demoradas -----
-function reincidentes(dv){ // fornecedores com o mesmo motivo de divergência várias vezes (no período filtrado)
-  const par = new Map();
-  for(const d of dv){ if(d.motivo === 'Sem descrição') continue; const k = nomeForn(d) + '\u0000' + d.motivo, x = par.get(k) || { forn: nomeForn(d), motivo: d.motivo, n: 0, ultima: null, rec: 0 };
-    x.n++; if(recusada(d)) x.rec++; if(d.agenda && (!x.ultima || d.agenda > x.ultima)) x.ultima = d.agenda; par.set(k, x); }
-  return [...par.values()].filter(x => x.n >= CONFIG.REINCIDENCIA_MIN).sort((a, b) => b.n - a.n).slice(0, CONFIG.TOP_N);
-}
-
-function desenharReincidentes(dv){ // fornecedores com o mesmo motivo várias vezes no período
-  const lista = reincidentes(dv);
-  $('pReinc').innerHTML = lista.length ? lista.map(x => `<button type="button" class="reinc" data-forn="${esc(x.forn)}" title="Filtrar por este fornecedor">`
-    + `<span class="r-forn">${esc(x.forn)}</span><span class="r-mot">${esc(x.motivo)}</span><b>${x.n}×</b>`
-    + `<span class="r-det">${x.rec ? x.rec + (x.rec === 1 ? ' recusa · ' : ' recusas · ') : ''}última ${dataBR(x.ultima)}</span></button>`).join('')
-    : `<p class="vazio">Nenhum fornecedor com o mesmo motivo ${CONFIG.REINCIDENCIA_MIN} vezes ou mais neste período.</p>`;
-}
+// ----- Categorias mais demoradas -----
 function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de resolução: soma dos tempos ÷ quantidade de chamados resolvidos com início registrado
   const por = new Map(); let semInicio = 0;
   for(const d of visiveis()){ if(d.tipo !== tipo || d.status !== 'resolvida') continue;
@@ -1638,11 +1623,10 @@ const GRAFICOS = [ // [chave, nome na lista, id dentro do quadro]
   ['dias', 'Divergências por dia da semana', 'pDias'],
   ['abertura', 'Horário de abertura × tempo de resolução', 'pAbertura'],
   ['horas', 'Horário de abertura dos chamados', 'pHoras'],
-  ['reinc', 'Fornecedores reincidentes', 'pReinc'],
   ['catcom', 'Tempo por categoria: comerciais', 'pCom'],
   ['cattri', 'Tempo por categoria: tributárias', 'pTri']
 ];
-let GRAF_OCULTOS = new Set(lerSalvo(CHAVE_GRAFICOS).ocultos || []);
+let GRAF_OCULTOS = new Set((lerSalvo(CHAVE_GRAFICOS).ocultos || []).filter(k => GRAFICOS.some(g => g[0] === k))); // só gráficos que ainda existem
 function aplicarGraficos(){ // esconde os quadros desmarcados e atualiza o botão "Gráficos (7 de 9)"
   for(const [k, , id] of GRAFICOS) $(id)?.closest('.painel')?.classList.toggle('oculto', GRAF_OCULTOS.has(k));
   const nota = $('pCom')?.closest('.grid')?.nextElementSibling; // explicação do tempo médio por categoria
@@ -1734,7 +1718,7 @@ let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba 
 const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
 const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ia: 'Perguntas', ajuda: 'Como usar' };
 function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; } // troca de aba pelo código (sem apagar o "Voltar")
-function irParaBase(sit, forn, rotulo){ // atalho dos indicadores, fornecedores e reincidentes: guarda a tela atual, filtra e abre a Base detalhada
+function irParaBase(sit, forn, rotulo){ // atalho dos indicadores e fornecedores: guarda a tela atual, filtra e abre a Base detalhada
   VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), rotulo };
   if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn;
   aplicarFiltros(); irParaAba('base'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
@@ -1966,7 +1950,6 @@ $('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) retu
   if(FILTRO.sit === b.dataset.sit){ $('fSit').value = ''; lerFiltros(); redesenhar(); return; } // indicador já selecionado: clicar de novo tira o filtro
   irParaBase(b.dataset.sit, null, b.querySelector('span')?.textContent); };
 $('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
-$('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn, 'fornecedor reincidente ' + b.dataset.forn); };
 $('tfForn').onchange = () => { $('fForn').value = $('tfForn').value; aplicarFiltros(); }; // filtros do quadro = filtros do topo
 $('tfCat').onchange = () => { $('fCat').value = $('tfCat').value; aplicarFiltros(); };
 $('pForn').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
