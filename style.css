@@ -2062,6 +2062,41 @@ tr.sem-lig td {
 }
 
 
+/* Captura de tela: usa a mesma janela da prévia do e-mail (.dlg-email), mais larga, com a imagem embaixo */
+.dlg-captura {
+  width: min(1100px, calc(100vw - 32px));
+}
+
+.cap-topo {
+  margin-bottom: 4px;
+}
+
+.cap-topo h2 {
+  margin: 0;
+}
+
+/* Área da imagem: rola se a captura for maior que a janela */
+.cap-imagem {
+  min-height: 80px;
+  max-height: calc(100vh - 220px);
+  margin-top: 10px;
+  overflow: auto;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.cap-imagem img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.cap-imagem img:not([src]) {
+  display: none; /* enquanto a imagem é gerada */
+}
+
+
 /* ---------------------------------------------------------------------
    14. ABA COMO USAR
    --------------------------------------------------------------------- */
