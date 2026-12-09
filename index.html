@@ -50,6 +50,7 @@
   <button class="tab on" data-aba="painel">Painel</button>
   <button class="tab" data-aba="base">Base detalhada</button>
   <button class="tab" data-aba="categorias">Categorias</button>
+  <button class="tab" data-aba="ia">Consultar senha</button>
   <button class="tab" data-aba="ajuda">Como usar</button>
 </nav>
 
@@ -108,6 +109,13 @@
 
 <!-- ===== ABA 1: PAINEL (indicadores, fornecedores e gráficos) ===== -->
 <section id="aba-painel">
+      <!-- Escolher quais gráficos aparecem no Painel (fica guardado neste computador) -->
+    <div class="barra-graficos">
+      <details class="escolher-graficos">
+        <summary id="resumoGraficos">Gráficos</summary>
+        <div class="graf-pop" id="listaGraficos"></div>
+      </details>
+    </div>
   <div class="estado-vazio hidden" id="estadoVazio">
     <h2>Nenhuma planilha carregada</h2>
     <p class="vazio">Carregue a base exportada do Continuum para ver os números. Com o banco conectado, o histórico aparece aqui sozinho.</p>
@@ -234,7 +242,22 @@
   </div>
 </section>
 
-<!-- ===== ABA 4: COMO USAR ===== -->
+<!-- ===== ABA 4: CONSULTAR SENHA ===== -->
+<section id="aba-ia" class="hidden">
+  <div class="painel">
+    <h2>Perguntar sobre uma senha</h2>
+    <p class="vazio" style="margin:6px 0 12px">Escreva a pergunta com o número da senha. O site responde com os dados da base carregada: maior tempo de divergência e tipo (comercial ou tributária). Se não disser o que quer saber, mostra tudo.</p>
+    <div class="bar">
+      <input type="text" id="aiQ" autocomplete="off" placeholder="Digite sua pergunta com o número da senha" style="flex:1;min-width:220px">
+      <button class="primario" id="aiGo" type="button">Perguntar</button>
+    </div>
+    <div class="ex-chips" id="aiEx" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px"></div>
+    <div class="aiout" id="aiOut" aria-live="polite" style="margin-top:12px;white-space:pre-line;padding:12px;border-radius:8px;background:rgba(0,0,0,.03)">A resposta aparece aqui.</div>
+    <p class="vazio mini" style="margin:10px 0 0">A resposta é montada no próprio site, a partir da base que você carregou. Não usa login nem serviço externo, e nenhum dado sai do navegador.</p>
+  </div>
+</section>
+
+<!-- ===== ABA 5: COMO USAR ===== -->
 <section id="aba-ajuda" class="hidden">
   <div class="painel ajuda">
     <h2>Como usar</h2>
