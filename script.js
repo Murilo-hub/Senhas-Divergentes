@@ -1601,7 +1601,6 @@ function desenharAbertura(dv){ // horário de abertura do chamado × tempo de re
     + '<p class="vazio legenda-mini">Tempo útil médio por categoria e faixa de abertura (quantidade de chamados entre parênteses). Passe o mouse para ver o tempo corrido.</p>';
 }
 
-// ----- Categorias mais demoradas -----
 function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de resolução: soma dos tempos ÷ quantidade de chamados resolvidos com início registrado
   const por = new Map(); let semInicio = 0;
   for(const d of visiveis()){ if(d.tipo !== tipo || d.status !== 'resolvida') continue;
