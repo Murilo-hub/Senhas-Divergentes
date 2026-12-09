@@ -2017,3 +2017,67 @@ setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém
   if(!todas().length) return; novoCiclo(); desenharPainel();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }, 30000);
+
+/* ---------- Perguntar (busca por pergunta, tudo no navegador, sem IA externa) ---------- */
+function zeros(x){ return String(x).replace(/^0+/, ''); }
+function findSenha(n){ var z = zeros(n); return z ? state.rows.filter(function(r){ return zeros(r.senha) === z; }) : []; }
+function hmd(d){ return fmtDT(d).slice(0, 16); }
+function divTxt(nome, d){
+  if (!d) return null;
+  return nome + ': ' + fmtH(d.th) + (d.open ? ', em aberto desde ' + hmd(d.ini) + ' (contado até ' + fmtDT(state.ref) + ', o último registro da base)' : ', resolvida (de ' + hmd(d.ini) + ' a ' + hmd(d.fim) + ')');
+}
+function answerRow(r, want){
+  var L = ['Senha ' + r.senha + ' · ' + r.forn + (r.nf ? ' · NF ' + r.nf : '') + (r.carga ? ' · carga ' + r.carga : '')];
+  var best = null; [['comercial', r.com], ['tributária', r.trib]].forEach(function(p){ if (p[1] && p[1].th != null && (!best || p[1].th > best.d.th)) best = { t: p[0], d: p[1] }; });
+  if (want.tempo){
+    if (best){
+      L.push('Maior tempo de divergência: ' + best.t + ', ' + fmtH(best.d.th) + (best.d.open ? ' (ainda em aberto)' : ' (resolvida)') + '.');
+      if (r.com && r.trib) L.push('  ' + divTxt('Comercial', r.com)); if (r.com && r.trib) L.push('  ' + divTxt('Tributária', r.trib));
+    } else L.push('Maior tempo de divergência: não foi possível calcular (datas inconsistentes na base).');
+  }
+  if (want.motivo){
+    var tipos = []; if (r.com) tipos.push('comercial' + (r.com.open ? ' (em aberto)' : ' (resolvida)')); if (r.trib) tipos.push('tributária' + (r.trib.open ? ' (em aberto)' : ' (resolvida)'));
+    L.push('Tipo da divergência: ' + tipos.join(' e ') + '. A base informa só o tipo e as datas; o motivo detalhado não consta nela.');
+  }
+  return L.join('\n');
+}
+function answerQ(q){
+  var t = norm(q), nums = (q.match(/\d[\d.\-\/]*\d|\d/g) || []).map(function(x){ return x.replace(/[^\d]/g, ''); }).filter(function(x){ return x.length >= 3; });
+  var want = { tempo: /tempo|maior|demor|quanto|hora|dura|parad|aberto|atras/.test(t), motivo: /motivo|razao|causa|porque|por que|tipo|comercial|tributari|qual a divergencia/.test(t) };
+  if (!want.tempo && !want.motivo){ want = { tempo: true, motivo: true }; }
+  if (!state.rows.length || state.isSample && !nums.length && false) return 'Carregue a base do dia para consultar.';
+  var out = [], seen = {};
+  nums.forEach(function(n){
+    var rows = findSenha(n), kind = 'senha';
+    if (!rows.length){ out.push('Senha ' + n + ' não encontrada na base carregada. Só entram senhas com divergência; confira o número ou o período da base.'); return; }
+    if (seen[zeros(n)]) return; seen[zeros(n)] = 1;
+    out.push(rows.slice(0, 6).map(function(r){ return answerRow(r, want); }).join('\n\n') + (rows.length > 6 ? '\n\n(Mais ' + (rows.length - 6) + ' linhas dessa senha na Base detalhada.)' : ''));
+  });
+  if (out.length) return out.join('\n\n———\n\n');
+  if (q.indexOf('[número da senha]') >= 0 || (/senha/.test(t) && !/(qual|que|quais) senha|senha com|senhas/.test(t))) return 'Falta o número da senha. Digite o número no lugar de [número da senha] e clique em Perguntar.';
+  if (/mais antiga|maior tempo|mais tempo|mais demor|mais parad/.test(t)){
+    var best = null; state.rows.forEach(function(r){ divs(r).forEach(function(pp){ if (pp[1].open && pp[1].th != null && (!best || pp[1].th > best.d.th)) best = { r: r, d: pp[1], t: pp[0] === 'com' ? 'comercial' : 'tributária' }; }); });
+    if (best) return 'A divergência em aberto mais antiga é a ' + best.t + ' da senha ' + best.r.senha + ' (' + best.r.forn + '): ' + fmtH(best.d.th) + ' desde ' + hmd(best.d.ini) + '.';
+    return 'Não há divergências em aberto na base carregada.';
+  }
+  return 'Não identifiquei o número da senha na sua pergunta. Escreva o número da senha na pergunta, por exemplo: “Qual o maior tempo de divergência da senha” seguido do número.';
+}
+function aiAsk(){
+  var q = $('aiQ').value.trim().slice(0, 300), out = $('aiOut'); if (!q) return;
+  out.className = 'aiout'; out.textContent = answerQ(q) + (state.isSample ? '\n\n(Base de exemplo: carregue a base do dia para consultar dados reais.)' : '');
+}
+var PH = '[número da senha]';
+function renderAiEx(){
+  var el = $('aiEx'); if (!el) return;
+  el.innerHTML = ['Qual o maior tempo de divergência da senha ' + PH + '?', 'Qual o motivo da divergência da senha ' + PH + '?', 'Qual a divergência em aberto mais antiga?'].map(function(t){ return '<button type="button" data-q="' + esc(t) + '">' + esc(t) + '</button>'; }).join('');
+}
+$('aiEx').addEventListener('click', function(e){
+  var b = e.target.closest ? e.target.closest('button[data-q]') : null; if (!b) return;
+  var q = b.getAttribute('data-q'), inp = $('aiQ'), k = q.indexOf(PH);
+  inp.value = q;
+  if (k < 0){ aiAsk(); return; }
+  inp.focus(); inp.setSelectionRange(k, k + PH.length);
+  $('aiOut').className = 'aiout'; $('aiOut').textContent = 'Digite o número da senha no lugar de ' + PH + ' e clique em Perguntar.';
+});
+$('aiGo').addEventListener('click', aiAsk);
+$('aiQ').addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); aiAsk(); } });
