@@ -68,6 +68,7 @@ const CONFIG = {
   // PRAZOS (em minutos), contados do início do chamado: INI DIV da planilha; sem ele, a hora em que o status virou "Chamado aberto"; sem ele, a agenda.
   PRAZO_PRIORIDADE: { com: 60, tri: 180, nd: 60 }, // sem solução depois disso: pedir prioridade e mandar e-mail (nd = tipo não informado)
   AVISO_ANTES_MIN: 15,          // tantos minutos antes do prazo a NF fica amarela ("vence em breve")
+  PRAZO_SO_EXPEDIENTE: true,    // true: os prazos só correm no expediente (EXPEDIENTE, dias úteis); false: contam o tempo corrido
   PRAZO_RECUSA_MIN: 60,         // depois de pedir prioridade: sem solução em tanto tempo, recusar a NF
   AVISO_RECUSA_MIN: 30,         // depois de pedir prioridade: a partir daqui já mostra "avaliar recusa"
   // Motivo padronizado da divergência, pelo texto de DIVERGÊNCIA DOS PEDIDOS (minúsculo, sem acento). Vale o primeiro que casar.
@@ -422,17 +423,21 @@ const RE_MOTIVOS = CONFIG.MOTIVOS.map(([nome, re]) => [nome, new RegExp(re)]);
 function motivoDe(t){ const n = norm(t); if(!n) return 'Sem descrição'; return RE_MOTIVOS.find(([, re]) => re.test(n))?.[0] || 'Outros'; } // texto de DIVERGÊNCIA DOS PEDIDOS -> motivo padronizado (CONFIG.MOTIVOS)
 const NIVEL_ORDEM = { recusar: 0, vencido: 1, avaliar: 2, atencao: 3, aguardando: 4, ok: 5, '': 6, fim: 7 };
 const FORA_DO_PRAZO = new Set(['vencido', 'avaliar', 'recusar']);
+// Minutos que contam para o prazo entre a e b: só os do expediente (PRAZO_SO_EXPEDIENTE) ou todos
+const minutosDePrazo = (a, b) => CONFIG.PRAZO_SO_EXPEDIENTE ? minutosUteis(a, b) : Math.max(0, (b - a) / 6e4);
+const noExpediente = t => ['dentro', 'fim'].includes(faixaAbertura(t)); // agora é horário comercial (dia útil, 08h–18h)?
 function prazo(d, agora = new Date()){ // em que pé está o prazo da NF: nível (cor) e texto
   if(d.encerrada) return { nivel: 'fim', texto: '' };
+  const pausa = CONFIG.PRAZO_SO_EXPEDIENTE && !noExpediente(agora) ? ' (parado fora do expediente)' : ''; // fora do horário comercial o prazo não corre
   if(d.status === 'prioridade'){
-    const t0 = d.prioridadeEm || agora, dec = (agora - t0) / 6e4, falta = CONFIG.PRAZO_RECUSA_MIN - dec;
+    const t0 = d.prioridadeEm || agora, dec = minutosDePrazo(t0, agora), falta = CONFIG.PRAZO_RECUSA_MIN - dec;
     if(falta <= 0) return { nivel: 'recusar', texto: 'Recusar NF', det: 'prioridade pedida há ' + minutos(dec) };
-    return { nivel: dec >= CONFIG.AVISO_RECUSA_MIN ? 'avaliar' : 'aguardando', texto: dec >= CONFIG.AVISO_RECUSA_MIN ? 'Avaliar recusa' : 'Aguardando prioridade', det: 'recusar em ' + minutos(falta) };
+    return { nivel: dec >= CONFIG.AVISO_RECUSA_MIN ? 'avaliar' : 'aguardando', texto: dec >= CONFIG.AVISO_RECUSA_MIN ? 'Avaliar recusa' : 'Aguardando prioridade', det: 'recusar em ' + minutos(falta) + pausa };
   }
   const ini = inicioPrazo(d); if(!ini) return { nivel: '', texto: '' };
-  const falta = CONFIG.PRAZO_PRIORIDADE[d.tipo] - (agora - ini) / 6e4;
+  const falta = CONFIG.PRAZO_PRIORIDADE[d.tipo] - minutosDePrazo(ini, agora);
   if(falta <= 0) return { nivel: 'vencido', texto: 'Pedir prioridade', det: 'vencido há ' + minutos(-falta) };
-  return { nivel: falta <= CONFIG.AVISO_ANTES_MIN ? 'atencao' : 'ok', texto: 'No prazo', det: 'vence em ' + minutos(falta) };
+  return { nivel: falta <= CONFIG.AVISO_ANTES_MIN ? 'atencao' : 'ok', texto: 'No prazo', det: 'vence em ' + minutos(falta) + pausa };
 }
 function definirStatus(d, s){ // muda o status e guarda os horários de cada etapa
   const agora = new Date(); d.statusManual = s || null;
@@ -1401,11 +1406,11 @@ function desenharPainel(){ // aba Painel inteira
   $('avisoCat').classList.toggle('discreto', !!temCat && !!conferir);
   // Indicadores: os que filtram ficam marcados enquanto o filtro deles estiver valendo (clicar de novo tira o filtro)
   const kpis = [
-    { v: dv.length, t: 'NFs com divergência', cor: 'pri', sub: `${abertas} em aberto · ${dv.length - abertas} encerradas (resolvidas ou recusadas)` },
+    // resolvidas / total com divergência num quadro só (clicar mostra as resolvidas)
+    { v: `${resolv}<i class="kpi-total">/${dv.length}</i>`, t: 'NFs com divergência', cor: 'pri', sit: 'resolvida', sub: `${resolv} resolvidas de ${dv.length} · ${abertas} em aberto · ${rec} recusadas` },
     { v: dv.filter(d => d.tipo === 'com').length, t: 'comerciais', cor: 'com' },
     { v: dv.filter(d => d.tipo === 'tri').length, t: 'tributárias', cor: 'tri' },
     { v: abertas, t: 'em aberto', cor: 'mu', sit: 'abertas' },
-    { v: resolv, t: 'resolvidas', cor: 'ok', sit: 'resolvida' },
     { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
     { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
     { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];

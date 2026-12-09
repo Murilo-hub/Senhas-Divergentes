@@ -860,6 +860,15 @@ button.kpi:hover {
   50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--abx) 18%, transparent); }
 }
 
+/* "9/15" no quadro de NFs com divergência: o total fica menor e mais claro */
+.kpi-total {
+  font-style: normal;
+  font-size: .62em;
+  font-weight: 600;
+  color: var(--mu);
+  margin-left: 2px;
+}
+
 /* Indicadores com uma faixa em cima na cor de cada um */
 .kpi:not(.sel) { border-top: 3px solid var(--cor); }
 
