@@ -1389,7 +1389,7 @@ function desenharMetrica(){ document.querySelectorAll('#fMetrica button').forEac
 /* =====================================================================
    15. ABA PAINEL
    Indicadores, fornecedores e tempo de resolução, gráfico quantidade × tempo, evolução,
-   dias da semana, horário de abertura, reincidentes e categorias mais demoradas.
+   dias da semana, horário de abertura e categorias mais demoradas.
    ===================================================================== */
 function linha(rotulo, valor, max, texto, cls, extra){ // uma barra de ranking
   return `<div class="row"><div class="top"><span title="${esc(rotulo)}">${esc(rotulo)}</span><b>${texto}</b></div>
@@ -1717,7 +1717,7 @@ let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba 
 const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
 const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ia: 'Perguntas', ajuda: 'Como usar' };
 function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; } // troca de aba pelo código (sem apagar o "Voltar")
-function irParaBase(sit, forn, rotulo){ // atalho dos indicadores, fornecedores e reincidentes: guarda a tela atual, filtra e abre a Base detalhada
+function irParaBase(sit, forn, rotulo){ // atalho dos indicadores e fornecedores: guarda a tela atual, filtra e abre a Base detalhada
   VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), rotulo };
   if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn;
   aplicarFiltros(); irParaAba('base'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
@@ -1949,7 +1949,6 @@ $('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) retu
   if(FILTRO.sit === b.dataset.sit){ $('fSit').value = ''; lerFiltros(); redesenhar(); return; } // indicador já selecionado: clicar de novo tira o filtro
   irParaBase(b.dataset.sit, null, b.querySelector('span')?.textContent); };
 $('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
-$('pReinc').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) irParaBase('', b.dataset.forn, 'fornecedor reincidente ' + b.dataset.forn); };
 $('tfForn').onchange = () => { $('fForn').value = $('tfForn').value; aplicarFiltros(); }; // filtros do quadro = filtros do topo
 $('tfCat').onchange = () => { $('fCat').value = $('tfCat').value; aplicarFiltros(); };
 $('pForn').onclick = e => { const b = e.target.closest('[data-forn]'); if(b) filtrarFornecedor(b.dataset.forn); };
