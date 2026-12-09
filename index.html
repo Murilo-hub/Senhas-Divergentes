@@ -41,6 +41,8 @@
   <div class="acoes">
     <!-- Banco de dados: indicador pequeno; clique para ver detalhes (preenchido pelo script.js) -->
     <div id="banco" class="banco-wrap" aria-live="polite"></div>
+    <!-- Captura de tela da aba atual (abre a prévia para salvar ou copiar a imagem) -->
+    <button type="button" id="btnCap" title="Gera uma imagem da aba atual para salvar ou colar no e-mail e no Teams">📷 Capturar tela</button>
     <label><input type="file" id="arq" accept=".csv,.xlsx,.xlsm,.xls,.htm,.html" class="hidden"><button id="btnArq" type="button" class="primario">Carregar planilha</button></label>
   </div>
 </header>
@@ -291,6 +293,7 @@
           <li>O <b>Status</b>, o <b>Nº Chamado</b>, o <b>Tipo</b> e a <b>Categoria</b> escolhidos ficam salvos neste navegador e, com o banco conectado, também no banco, onde todo o time vê. Sem banco, outra pessoa ou outro navegador não vê o que você marcou. Ao carregar a base do dia seguinte, o que foi marcado volta para as NFs com a mesma senha e o mesmo número de NF.</li>
         </ul>
       </li>
+      <li><b>📷 Capturar tela</b> (no topo): gera uma imagem da aba aberta, com os filtros em uso, para <b>Salvar imagem</b> ou <b>Copiar imagem</b> e colar (Ctrl+V) no e-mail ou no Teams. Na primeira vez precisa de internet para baixar a ferramenta de captura. Copiar funciona no site publicado; abrindo o arquivo direto do computador, use Salvar.</li>
       <li>Sem entrar no banco, o que você marca fica só neste navegador. Depois de entrar no banco (botão no topo), tudo vai para o banco do time no Supabase.</li>
     </ol>
     <h3>Banco de dados (histórico do time)</h3>
@@ -371,6 +374,20 @@
     <button type="button" id="emCancelar" class="link">Cancelar</button>
     <span class="vazio" id="emMsg"></span>
   </div>
+</dialog>
+
+<!-- Captura de tela: prévia da imagem da aba atual, para salvar ou copiar (preenchida pelo script.js) -->
+<dialog id="dlgCaptura" class="dlg-email dlg-captura" aria-labelledby="capTitulo">
+  <div class="bar cap-topo">
+    <h2 id="capTitulo">Captura da aba <span id="capTab"></span></h2>
+    <div class="em-acoes">
+      <button type="button" id="capSave" class="primario">Salvar imagem</button>
+      <button type="button" id="capCopy">Copiar imagem</button>
+      <button type="button" id="capClose" class="link">Fechar</button>
+    </div>
+  </div>
+  <p class="vazio mini" id="capMsg" aria-live="polite"></p>
+  <div class="cap-imagem"><img id="capImg" alt="Captura da aba atual"></div>
 </dialog>
 
 <script src="script.js"></script>
