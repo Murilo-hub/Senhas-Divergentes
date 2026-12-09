@@ -1700,8 +1700,7 @@ function desenharBase(){ // tabela da Base detalhada: busca, ordem por urgência
 const IDS_FILTROS = ['fCD', 'fPeriodo', 'fDe', 'fAte', 'fTurno', 'fCat', 'fSit', 'fForn'];
 let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba e filtros), para o botão "Voltar"
 const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
-const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ajuda: 'Como usar' }; // <-- SUBSTITUA ESTA LINHA
-function desenharVoltar(){
+const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ajuda: 'Como usar' }; // 
 function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; } // troca de aba pelo código (sem apagar o "Voltar")
 function irParaBase(sit, forn, rotulo){ // atalho dos indicadores, fornecedores e reincidentes: guarda a tela atual, filtra e abre a Base detalhada
   VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), rotulo };
@@ -1901,7 +1900,7 @@ function exportarExcel(){ // botão "Gerar planilha" (sem a biblioteca do Excel,
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
   if(!TROCA_PROGRAMADA && VOLTAR && b.dataset.aba !== 'base'){ VOLTAR = null; desenharVoltar(); } // trocou de aba por conta própria: o "Voltar" deixa de valer
   document.querySelectorAll('.tab').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
-  ['painel','base','categorias', 'ia', 'ajuda'].forEach(a => $('aba-' + a).classList.toggle('hidden', a !== b.dataset.aba));
+  ['painel','base','categorias','ajuda'].forEach(a => $('aba-' + a).classList.toggle('hidden', a !== b.dataset.aba));
   $('filtros').classList.toggle('hidden', !['painel','base'].includes(b.dataset.aba)); // filtros só no Painel e na Base detalhada
 });
 
@@ -2018,136 +2017,3 @@ setInterval(() => { // a cada 30 s, atualiza os prazos (a tabela só se ninguém
   if(!todas().length) return; novoCiclo(); desenharPainel();
   if(!$('corpo').contains(document.activeElement)) desenharBase();
 }, 30000);
-
-/* =====================================================================
-22. ABA PERGUNTAS
-   Busca local por pergunta, sem IA externa e sem sair do navegador.
-   ===================================================================== */
-function zeros(x){ return String(x).replace(/^0+/, ''); }
-
-function findSenha(n){
-  const z = zeros(n);
-  return z ? todas().filter(d => zeros(d.senha) === z) : [];
-}
-
-function tempoRegistro(d, agora){
-  const h = horas(d);
-  if(h != null) return h;
-  const ini = inicioDe(d);
-  return (!d.encerrada && ini) ? Math.max(0, (agora - ini) / 36e5) : null;
-}
-
-function answerRow(d, want, agora){
-  const t = tempoRegistro(d, agora);
-  const L = [`Senha ${d.senha} · ${nomeForn(d)}${d.nf ? ' · NF ' + d.nf : ''}${d.cdCod ? ' · CD ' + nomeDoCD(d.cdCod) : ''}`];
-  const st = d.encerrada
-    ? `${STATUS[d.status]}${d.resolucao ? ' em ' + dataHoraBR(d.resolucao) : ''}`
-    : `em aberto (${STATUS[d.status]})`;
-
-  if(want.tempo){
-    if(t != null){
-      const ini = inicioDe(d);
-      L.push(`Tempo de divergência (${NOME_TIPO[d.tipo].toLowerCase()}): ${hh(t)} — ${st}${ini ? ', início em ' + dataHoraBR(ini) : ''}.`);
-    } else {
-      L.push(`Tempo de divergência: não foi possível calcular (sem horário de início na base) — ${st}.`);
-    }
-  }
-
-  if(want.motivo){
-    const desc = d.descricao
-      ? ` — "${d.descricao}" (motivo: ${d.motivo})`
-      : ' (a base não trouxe texto detalhado em DIVERGÊNCIA DOS PEDIDOS)';
-    L.push(`Tipo da divergência: ${NOME_TIPO[d.tipo].toLowerCase()}${desc}.`);
-  }
-
-  if(d.chamado) L.push(`Chamado: nº ${d.chamado}.`);
-  return L.join('\n');
-}
-
-function answerQ(q){
-  const lista = todas(), agora = new Date();
-  if(!lista.length) return 'Carregue a base do dia (ou entre no banco) para consultar.';
-  const t = norm(q);
-  const nums = (q.match(/\d[\d.\-\/]*\d|\d/g) || [])
-    .map(x => x.replace(/[^\d]/g, ''))
-    .filter(x => x.length >= 3);
-
-  let want = {
-    tempo: /tempo|maior|demor|quanto|hora|dura|parad|aberto|atras/.test(t),
-    motivo: /motivo|razao|causa|porque|por que|tipo|comercial|tributari|qual a divergencia/.test(t)
-  };
-  if(!want.tempo && !want.motivo) want = { tempo: true, motivo: true };
-
-  const out = [], seen = new Set();
-  for(const n of nums){
-    const z = zeros(n);
-    if(seen.has(z)) continue;
-    seen.add(z);
-    const rows = findSenha(n);
-    if(!rows.length){
-      out.push(`Senha ${n} não encontrada na visão atual (${VISAO === 'hist' && BANCO.ok ? 'Histórico completo' : 'Base carregada'}). Só entram senhas com divergência; confira o número ou o período.`);
-      continue;
-    }
-    const ordenadas = [...rows].sort((a, b) => (tempoRegistro(b, agora) ?? -1) - (tempoRegistro(a, agora) ?? -1));
-    out.push(ordenadas.slice(0, 6).map(r => answerRow(r, want, agora)).join('\n\n')
-      + (ordenadas.length > 6 ? `\n\n(Mais ${ordenadas.length - 6} linhas dessa senha na Base detalhada.)` : ''));
-  }
-  if(out.length) return out.join('\n\n———\n\n');
-
-  if(q.includes('[número da senha]') || (/senha/.test(t) && !/(qual|que|quais) senha|senha com|senhas/.test(t))){
-    return 'Falta o número da senha. Digite o número no lugar de [número da senha] e clique em Perguntar.';
-  }
-
-  if(/mais antiga|maior tempo|mais tempo|mais demor|mais parad/.test(t)){
-    let best = null;
-    for(const d of lista){
-      if(d.encerrada) continue;
-      const th = tempoRegistro(d, agora);
-      if(th != null && (!best || th > best.th)) best = { d, th };
-    }
-    if(best){
-      const ini = inicioDe(best.d);
-      return `A divergência em aberto mais antiga é a ${NOME_TIPO[best.d.tipo].toLowerCase()} da senha ${best.d.senha} (${nomeForn(best.d)}): ${hh(best.th)}${ini ? ' desde ' + dataHoraBR(ini) : ''}.`;
-    }
-    return 'Não há divergências em aberto com horário de início na visão atual.';
-  }
-
-  return 'Não identifiquei o número da senha na sua pergunta. Escreva o número da senha na pergunta, por exemplo: “Qual o maior tempo de divergência da senha” seguido do número.';
-}
-
-function aiAsk(){
-  const inp = $('aiQ'), out = $('aiOut');
-  if(!inp || !out) return;
-  const q = inp.value.trim().slice(0, 300);
-  if(!q) return;
-  out.className = 'aiout';
-  out.textContent = answerQ(q) + (!BASE_REAL && VISAO === 'base' && CONFIG.CSV_INICIAL.trim()
-    ? '\n\n(Base de exemplo: carregue a base do dia para consultar dados reais.)' : '');
-}
-
-const PH = '[número da senha]';
-function renderAiEx(){
-  const el = $('aiEx');
-  if(!el) return;
-  el.innerHTML = [
-    `Qual o maior tempo de divergência da senha ${PH}?`,
-    `Qual o motivo da divergência da senha ${PH}?`,
-    'Qual a divergência em aberto mais antiga?'
-  ].map(t => `<button type="button" data-q="${esc(t)}">${esc(t)}</button>`).join('');
-}
-renderAiEx();
-
-$('aiEx')?.addEventListener('click', e => {
-  const b = e.target.closest('button[data-q]');
-  if(!b) return;
-  const q = b.getAttribute('data-q'), inp = $('aiQ'), k = q.indexOf(PH);
-  inp.value = q;
-  if(k < 0){ aiAsk(); return; }
-  inp.focus();
-  inp.setSelectionRange(k, k + PH.length);
-  $('aiOut').className = 'aiout';
-  $('aiOut').textContent = `Digite o número da senha no lugar de ${PH} e clique em Perguntar.`;
-});
-
-$('aiGo')?.addEventListener('click', aiAsk);
-$('aiQ')?.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); aiAsk(); } });
