@@ -2148,9 +2148,32 @@ tr.sem-lig td {
   .prazo.vencido { animation: none; }
 }
 
-.aiout{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;border-radius:8px;background:var(--surface2);min-height:56px;font-size:14px;line-height:1.5}
-.aiout.err{background:var(--open-soft);color:var(--open)}
-.aibox{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
-@media (max-width:640px){.aibox{grid-template-columns:1fr}}
-.ex-chips{display:flex;flex-wrap:wrap;gap:6px}
-.ex-chips button{font-size:12.5px;min-height:32px}
+/* ===== Aba Perguntas ===== */
+.ex-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ex-chips button {
+  background: var(--bg, #f4f6fa);
+  border: 1px solid var(--bd, #d6dfec);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.ex-chips button:hover {
+  border-color: var(--pri, #0b4ea2);
+  color: var(--pri, #0b4ea2);
+}
+.aiout {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--bd, #d6dfec);
+  background: var(--bg, #f8fafc);
+  white-space: pre-line;
+  line-height: 1.5;
+  font-size: 14px;
+}
