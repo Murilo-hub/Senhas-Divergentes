@@ -2255,3 +2255,9 @@ tr.sem-lig td {
   .prazo.recusar,
   .prazo.vencido { animation: none; }
 }
+
+.brandbar{display:flex;height:6px;border-radius:3px;overflow:hidden}
+.brandbar i{flex:1}
+footer.mark{margin-top:8px;display:flex;flex-direction:column;gap:10px;align-items:center}
+footer.mark .brandbar{width:100%;opacity:.55}
+footer.mark p{margin:0;font:500 12.5px var(--f-head);letter-spacing:.08em;color:var(--muted);opacity:.8}
