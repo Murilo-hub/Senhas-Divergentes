@@ -355,3 +355,17 @@
 <script src="script.js"></script>
 </body>
 </html>
+
+<section data-view="ia">
+  <div class="card">
+    <h2>Perguntar sobre uma senha</h2>
+    <p class="muted" style="margin:6px 0 12px">Escreva a pergunta com o número da senha. O site responde com os dados da base carregada: maior tempo de divergência e tipo (comercial ou tributária). Se não disser o que quer saber, mostra tudo.</p>
+    <div class="aibox">
+      <input type="text" id="aiQ" autocomplete="off" placeholder="Digite sua pergunta com o número da senha">
+      <button class="primary" id="aiGo" type="button">Perguntar</button>
+    </div>
+    <div class="ex-chips" id="aiEx" style="margin-top:10px"></div>
+    <div class="aiout" id="aiOut" aria-live="polite" style="margin-top:12px">A resposta aparece aqui.</div>
+    <p class="muted" style="margin:10px 0 0;font-size:12.5px">A resposta é montada no próprio site, a partir da base que você carregou. Não usa login nem serviço externo, e nenhum dado sai do navegador. A base informa só o tipo da divergência (não o motivo detalhado).</p>
+  </div>
+</section>
