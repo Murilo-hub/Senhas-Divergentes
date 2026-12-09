@@ -1629,6 +1629,39 @@ function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de re
   lista.semInicio = semInicio; return lista;
 }
 
+// ----- Escolher os gráficos do Painel -----
+// Cada gráfico é achado pelo id de um elemento dentro do quadro dele. O que fica escondido é lembrado neste computador.
+const CHAVE_GRAFICOS = 'painel-senhas-graficos';
+const GRAFICOS = [ // [chave, nome na lista, id dentro do quadro]
+  ['forn', 'Fornecedores e tempo de resolução', 'pForn'],
+  ['disp', 'Fornecedores: quantidade × tempo médio', 'pDisp'],
+  ['tend', 'Evolução das divergências', 'pTend'],
+  ['dias', 'Divergências por dia da semana', 'pDias'],
+  ['abertura', 'Horário de abertura × tempo de resolução', 'pAbertura'],
+  ['horas', 'Horário de abertura dos chamados', 'pHoras'],
+  ['reinc', 'Fornecedores reincidentes', 'pReinc'],
+  ['catcom', 'Tempo por categoria: comerciais', 'pCom'],
+  ['cattri', 'Tempo por categoria: tributárias', 'pTri']
+];
+let GRAF_OCULTOS = new Set(lerSalvo(CHAVE_GRAFICOS).ocultos || []);
+function aplicarGraficos(){ // esconde os quadros desmarcados e atualiza o botão "Gráficos (7 de 9)"
+  for(const [k, , id] of GRAFICOS) $(id)?.closest('.painel')?.classList.toggle('oculto', GRAF_OCULTOS.has(k));
+  const nota = $('pCom')?.closest('.grid')?.nextElementSibling; // explicação do tempo médio por categoria
+  if(nota?.classList.contains('nota-mini')) nota.classList.toggle('oculto', GRAF_OCULTOS.has('catcom') && GRAF_OCULTOS.has('cattri'));
+  $('resumoGraficos').textContent = `Gráficos (${GRAFICOS.length - GRAF_OCULTOS.size} de ${GRAFICOS.length})`;
+}
+function desenharEscolhaGraficos(){ // lista com uma caixa de marcar por gráfico
+  $('listaGraficos').innerHTML = GRAFICOS.map(([k, nome]) => `<label><input type="checkbox" data-grafico="${k}"${GRAF_OCULTOS.has(k) ? '' : ' checked'}> ${esc(nome)}</label>`).join('')
+    + '<div class="graf-acoes"><button type="button" class="link" data-graficos="todos">Mostrar todos</button><button type="button" class="link" data-graficos="nenhum">Esconder todos</button></div>';
+}
+function salvarGraficos(){ gravarSalvo({ ocultos: [...GRAF_OCULTOS] }, CHAVE_GRAFICOS); aplicarGraficos(); }
+$('listaGraficos').onchange = e => { const k = e.target.dataset?.grafico; if(!k) return;
+  if(e.target.checked) GRAF_OCULTOS.delete(k); else GRAF_OCULTOS.add(k); salvarGraficos(); };
+$('listaGraficos').onclick = e => { const v = e.target.dataset?.graficos; if(!v) return;
+  GRAF_OCULTOS = new Set(v === 'todos' ? [] : GRAFICOS.map(g => g[0])); desenharEscolhaGraficos(); salvarGraficos(); };
+document.addEventListener('click', e => { const g = document.querySelector('.escolher-graficos[open]'); if(g && !g.contains(e.target)) g.open = false; }); // fecha ao clicar fora
+desenharEscolhaGraficos(); aplicarGraficos();
+
 /* =====================================================================
    16. ABA BASE DETALHADA
    Tabela das NFs (mais urgentes primeiro), com as listas de status, tipo e categoria,
@@ -1726,14 +1759,25 @@ function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e q
   const vs = todas(), conta = o => vs.filter(d => d.categoriaOrigem === o).length;
   $('resumoProdutos').innerHTML = PRODUTOS.total ? `<b>${esc(PRODUTOS.nome)}</b>: ${PRODUTOS.total} produtos de ${PRODUTOS.porForn.size} fornecedores.`
     + (PRODUTOS.colunas ? `<br><span class="mini">Colunas usadas: ${esc(PRODUTOS.colunas)}</span>` : '') : 'Nenhum arquivo de produtos carregado.';
-  // Fornecedores da base x arquivo: com quem cada um foi ligado e quem ficou de fora
-  const porForn = new Map(); for(const d of vs){ const f = nomeForn(d); if(!porForn.has(f)) porForn.set(f, { n: 0, d }); porForn.get(f).n++; }
-  const ligados = [], fora = [];
-  if(PRODUTOS.total) for(const [f, { n, d }] of porForn){ const c = categoriaDoCadastro(f, d.cnpj); (c?.cat ? ligados : fora).push({ f, n, c }); }
+  // Fornecedores da base x arquivo: com quem cada um foi ligado. Quem não está no arquivo, mas já tem categoria
+  // (por uma regra ou escolhida em todas as NFs dele), deixa de aparecer como pendente.
+  const porForn = agrupar(vs, nomeForn), ligados = [], resolvidos = [], fora = [];
+  if(PRODUTOS.total) for(const [f, l] of porForn){
+    const n = l.length, c = categoriaDoCadastro(f, l[0].cnpj);
+    if(c?.cat){ ligados.push({ f, n, c }); continue; }
+    const r = regraDoFornecedor(f) || regraDoFornecedor(l[0].fornecedor), comCat = l.filter(d => d.categoria !== SEM_CATEGORIA);
+    if(r || comCat.length === n) resolvidos.push({ f, n, cat: r ? canonCategoria(r.cat) : maisFrequente(contar(comCat, d => d.categoria)), como: r ? 'pela regra' : 'escolhida nas NFs' });
+    else fora.push({ f, n });
+  }
   $('ligacaoForn').classList.toggle('hidden', !PRODUTOS.total || !porForn.size);
-  $('resumoLigacao').textContent = `${ligados.length} de ${porForn.size} fornecedores da base foram encontrados no arquivo de produtos.` + (fora.length ? ' Os que faltam podem ganhar uma regra abaixo.' : '');
-  $('corpoLigacao').innerHTML = [...fora.sort((a, b) => b.n - a.n), ...ligados.sort((a, b) => b.n - a.n)].map(x => `<tr class="${x.c ? '' : 'sem-lig'}"><td>${esc(x.f)}</td><td>${x.n}</td>`
-    + (x.c ? `<td>${esc(x.c.nome)}</td><td>${esc(x.c.cat)}</td>` : `<td colspan="2"><span class="selo-aberta">Não encontrado</span> <button type="button" class="link" data-criar-regra="${esc(x.f)}">Criar regra</button></td>`) + '</tr>').join('');
+  $('resumoLigacao').textContent = `${ligados.length} de ${porForn.size} fornecedores da base foram encontrados no arquivo de produtos`
+    + (resolvidos.length ? `; ${resolvidos.length} ${resolvidos.length === 1 ? 'não está no arquivo, mas já tem' : 'não estão no arquivo, mas já têm'} categoria` : '') + '.'
+    + (fora.length ? ` ${fora.length} ainda sem categoria: podem ganhar uma regra abaixo.` : '');
+  const linhaLigacao = x => `<tr class="${x.c || x.cat ? '' : 'sem-lig'}"><td>${esc(x.f)}</td><td>${x.n}</td>`
+    + (x.c ? `<td>${esc(x.c.nome)}</td><td>${esc(x.c.cat)}</td>`
+      : x.cat ? `<td><span class="vazio">Não está no arquivo</span></td><td>${esc(x.cat)} <small class="vazio">(${x.como})</small></td>`
+      : `<td colspan="2"><span class="selo-aberta">Não encontrado</span> <button type="button" class="link" data-criar-regra="${esc(x.f)}">Criar regra</button></td>`) + '</tr>';
+  $('corpoLigacao').innerHTML = [...fora.sort((a, b) => b.n - a.n), ...resolvidos.sort((a, b) => b.n - a.n), ...ligados.sort((a, b) => b.n - a.n)].map(linhaLigacao).join('');
   $('btnTirarProdutos').classList.toggle('hidden', !PRODUTOS.total);
   const origens = ['programacao', 'pedido', 'aprendido', 'historico', 'regra', 'cadastro'], auto = origens.reduce((a, o) => a + conta(o), 0);
   $('resumoAuto').textContent = !vs.length ? '' : `Categoria automática em ${auto} de ${vs.length} NFs: ${conta('programacao')} pelos itens da senha, ${conta('pedido')} pelo pedido, `
