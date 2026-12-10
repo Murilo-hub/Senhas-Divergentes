@@ -2180,7 +2180,7 @@ $('aiQ')?.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDef
 
 /* =====================================================================
    23. CAPTURA DE TELA
-   O botão "Capturar tela" gera uma imagem (PNG) da aba atual, com o cabeçalho e os filtros,
+   O botão "Capturar tela" gera uma imagem (PNG) só das informações da aba aberta (sem cabeçalho, abas e filtros),
    e abre a prévia para salvar ou copiar (e colar no e-mail ou no Teams).
    Usa a biblioteca html-to-image, baixada só no primeiro clique (precisa de internet).
    ===================================================================== */
@@ -2201,14 +2201,17 @@ function entraNaCaptura(n){
   if(n.tagName === 'TR' && n.parentElement?.tagName === 'TBODY'){ const w = n.closest('.tab-wrap'); if(w && n.offsetTop > w.clientHeight) return false; } // a cópia sai com a tabela no começo
   return true;
 }
-async function gerarImagem(){ // imagem do <main>: cabeçalho, filtros e a aba aberta (a aba inteira, não só o que cabe na tela)
+async function gerarImagem(){ // imagem só da aba aberta (inteira, não só o que cabe na tela), com uma margem em volta
+  const alvo = $('aba-' + abaAtual()), margem = 16;
   const opcoes = { pixelRatio: Math.min(2, window.devicePixelRatio || 1), filter: entraNaCaptura,
+    width: alvo.offsetWidth + margem * 2, height: alvo.scrollHeight + margem * 2,
+    style: { margin: '0', padding: margem + 'px', boxSizing: 'content-box' }, // sem a margem de centralização da página (deslocava a imagem)
     backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff',
     imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }; // imagem que não carregar vira um espaço vazio
   const tentativas = [opcoes, { ...opcoes, skipFonts: true }, // 2ª: sem embutir a fonte (usa a do sistema)
     { ...opcoes, skipFonts: true, filter: n => entraNaCaptura(n) && n.tagName !== 'IMG' }]; // 3ª: sem o logo (aberto direto do computador, o navegador não deixa ler a imagem)
   for(const [i, op] of tentativas.entries()){
-    try{ const blob = await htmlToImage.toBlob(document.querySelector('main'), op); if(blob) return { blob, semLogo: i === 2 }; }
+    try{ const blob = await htmlToImage.toBlob(alvo, op); if(blob) return { blob, semLogo: i === 2 }; }
     catch(e){ if(i === tentativas.length - 1) throw new Error(e?.message || 'o navegador recusou montar a imagem'); }
   }
 }
