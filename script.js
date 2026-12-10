@@ -2215,7 +2215,6 @@ async function gerarImagem(){ // imagem só da aba aberta (inteira, não só o q
     catch(e){ if(i === tentativas.length - 1) throw new Error(e?.message || 'o navegador recusou montar a imagem'); }
   }
 }
-}
 async function capturarTela(){
   const aba = abaAtual(), agora = new Date();
   fecharCaptura(); $('capTab').textContent = NOME_ABA[aba] || aba; $('capMsg').textContent = 'Gerando a imagem…';
