@@ -1374,6 +1374,24 @@ button.kpi:hover {
 .dispersao .pt.sel { stroke: var(--pri); stroke-width: 3; opacity: 1; }
 .dispersao .pt-nome { fill: var(--tx); font-size: 10.5px; font-weight: 600; }
 
+/* Gráfico quantidade × tempo: "Como ler", nomes dos cantos e valor das linhas do meio */
+.disp-como {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: var(--mu);
+  background: var(--soft);
+  border-radius: 10px;
+}
+
+.disp-como b { color: var(--tx); font-weight: 600; }
+.dispersao .quad-nome { font-size: 10px; font-weight: 700; letter-spacing: .05em; opacity: .7; }
+.dispersao .quad-nome.crit { fill: var(--abx); }
+.dispersao .quad-nome.lento { fill: var(--tri); }
+.dispersao .quad-nome.muitas { fill: var(--com); }
+.dispersao .quad-nome.ok { fill: var(--mu); }
+.dispersao .med-rot { fill: var(--mu); font-size: 10px; }
+
 /* Gráfico quantidade × tempo: grade, legenda de cores e lista "Precisam de atenção" */
 .dispersao .grade { stroke: var(--bd); stroke-width: 1; opacity: .7; }
 .dispersao .quad-crit { fill: color-mix(in srgb, var(--abx) 5%, transparent); }
@@ -2115,6 +2133,39 @@ tr.sem-lig td {
 }
 
 
+/* Rodapé: faixa azul, amarela e vermelha (as cores do cabeçalho) e o crédito em letra pequena */
+.mark {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 16px 28px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--mu);
+}
+
+.brandbar {
+  display: flex;
+  height: 5px;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.brandbar i { flex: 1; }
+.brandbar .azul { flex: 2; background: var(--pri); }
+.brandbar .amarelo { flex: 2; background: var(--amarelo); }
+.brandbar .vermelho { background: var(--abx); }
+
+.mark p {
+  margin: 0;
+}
+
+.mark b {
+  color: var(--tx);
+  font-weight: 600;
+}
+
+
 /* ---------------------------------------------------------------------
    15. UTILITÁRIOS
    --------------------------------------------------------------------- */
@@ -2254,36 +2305,4 @@ tr.sem-lig td {
   .kpi.alerta,
   .prazo.recusar,
   .prazo.vencido { animation: none; }
-}
-
-/* Rodapé: faixa azul, amarela e vermelha (as cores do cabeçalho) e o crédito em letra pequena */
-.mark {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 0 16px 28px;
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--mu);
-}
-
-.brandbar {
-  display: flex;
-  height: 5px;
-  margin-bottom: 12px;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.brandbar i { flex: 1; }
-.brandbar .azul { flex: 2; background: var(--pri); }
-.brandbar .amarelo { flex: 2; background: var(--amarelo); }
-.brandbar .vermelho { background: var(--abx); }
-
-.mark p {
-  margin: 0;
-}
-
-.mark b {
-  color: var(--tx);
-  font-weight: 600;
 }
