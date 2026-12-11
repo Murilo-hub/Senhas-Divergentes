@@ -2000,6 +2000,22 @@ tr.sem-lig td {
   max-width: 420px;
 }
 
+/* E-mails da ADM (quadro de responsáveis): dois campos largos e o botão na mesma linha */
+.form-adm {
+  align-items: flex-end;
+  margin: 8px 0 14px;
+}
+
+.form-adm .campo {
+  flex: 1 1 260px;
+}
+
+.form-adm input {
+  flex: none; /* a regra do formulário de regras esticaria a altura */
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .chip-forn {
   display: inline-flex;
   align-items: center;
