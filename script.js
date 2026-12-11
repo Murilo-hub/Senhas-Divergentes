@@ -1067,9 +1067,13 @@ async function carregarResponsaveis(f){ // arquivo de responsáveis escolhido na
     desenharResponsaveis();
   } catch(e){ $('erroResp').textContent = 'Não foi possível ler o arquivo de responsáveis. ' + (e.message || e); }
 }
-function responsavelDe(cat){ // pela categoria exata; se não houver, por uma linha do grupo (ex.: "BAZAR" vale para Bazar2, Bazar10...)
-  const k = chaveCategoria(cat), g = chaveCategoria(grupoDaCategoria(cat));
-  return RESPONSAVEIS.lista.find(r => chaveCategoria(r.categoria) === k) || RESPONSAVEIS.lista.find(r => chaveCategoria(r.categoria) === g) || null;
+// Código da categoria: a primeira palavra, com o número junto ("BAS1 LTE,AC,TRI" -> "bas1", "BAZAR1 (DESCART" -> "bazar1", "Bazar 2" -> "bazar2").
+// O arquivo de responsáveis costuma trazer a descrição grudada e cortada; o código é o que bate com a categoria da NF.
+const codigoCategoria = t => { const n = norm(t), m = n.match(/^([a-z]+) ?(\d+)\b/); return m ? m[1] + m[2] : n.split(' ')[0]; };
+function responsavelDe(cat){ // pela categoria exata; depois pelo código; por fim por uma linha do grupo (ex.: "BAZAR" vale para Bazar2, Bazar10...)
+  const L = RESPONSAVEIS.lista, k = chaveCategoria(cat), cod = codigoCategoria(cat), g = chaveCategoria(grupoDaCategoria(cat));
+  return L.find(r => chaveCategoria(r.categoria) === k) || (cod && L.find(r => codigoCategoria(r.categoria) === cod))
+    || L.find(r => chaveCategoria(r.categoria) === g) || null;
 }
 
 /* =====================================================================
