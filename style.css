@@ -1374,6 +1374,24 @@ button.kpi:hover {
 .dispersao .pt.sel { stroke: var(--pri); stroke-width: 3; opacity: 1; }
 .dispersao .pt-nome { fill: var(--tx); font-size: 10.5px; font-weight: 600; }
 
+/* Gráfico quantidade × tempo: "Como ler", nomes dos cantos e valor das linhas do meio */
+.disp-como {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: var(--mu);
+  background: var(--soft);
+  border-radius: 10px;
+}
+
+.disp-como b { color: var(--tx); font-weight: 600; }
+.dispersao .quad-nome { font-size: 10px; font-weight: 700; letter-spacing: .05em; opacity: .7; }
+.dispersao .quad-nome.crit { fill: var(--abx); }
+.dispersao .quad-nome.lento { fill: var(--tri); }
+.dispersao .quad-nome.muitas { fill: var(--com); }
+.dispersao .quad-nome.ok { fill: var(--mu); }
+.dispersao .med-rot { fill: var(--mu); font-size: 10px; }
+
 /* Gráfico quantidade × tempo: grade, legenda de cores e lista "Precisam de atenção" */
 .dispersao .grade { stroke: var(--bd); stroke-width: 1; opacity: .7; }
 .dispersao .quad-crit { fill: color-mix(in srgb, var(--abx) 5%, transparent); }

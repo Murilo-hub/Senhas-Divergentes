@@ -207,7 +207,7 @@ const CONFIG = {
   // Em cada coluna vale o primeiro nome da lista que existir no arquivo. É preciso ter Categoria e Fornecedor (ou CNPJ).
   // Se nenhum nome bater, Fornecedor e Categoria aceitam qualquer coluna que contenha a palavra (ex.: "DESC FORNECEDOR"), menos colunas de código.
   COLUNAS_PRODUTOS: {
-    plu:        ['plu','cod plu','codigo plu','codigo','cod produto','codigo produto','codigo do produto','codigo interno','cod interno','sku'],
+    plu:        ['plu','cod plu','codigo plu','codigo do item','cod item','codigo','cod produto','codigo produto','codigo do produto','codigo interno','cod interno','sku'],
     ean:        ['ean','ean13','gtin','cod barras','codigo de barras','codigo barras'],
     fornecedor: ['fornecedor','nome fornecedor','nome do fornecedor','fornecedor nome','desc fornecedor','descricao fornecedor','fornecedor principal','razao social','razao social fornecedor'],
     cnpj:       ['cnpj','cnpj fornecedor','cnpj do fornecedor'],
@@ -611,8 +611,9 @@ function unirRepetidas(lista){ // mesma senha e NF em mais de uma linha: vira um
 // ----- Carregar -----
 async function carregarArquivo(f){
   let regs, rows;
-  try{ rows = await lerPlanilha(f, r => acharCabecalho(r) || acharCabecalhoProg(r));
+  try{ rows = await lerPlanilha(f, r => acharCabecalho(r) || acharCabecalhoProg(r) || acharCabecalhoItens(r));
     if(!acharCabecalho(rows) && acharCabecalhoProg(rows)) return await carregarProgramacao(rows, f.name); // é a programação de agendas
+    if(!acharCabecalho(rows) && acharCabecalhoItens(rows)) return await carregarItens(rows, f.name); // são os itens dos agendamentos
     regs = montarRegistros(rows); }
   catch(e){ $('aviso').textContent = 'Não foi possível ler a planilha. ' + e.message; return; }
   try{ await definirDados(regs, 'Arquivo: ' + f.name, true); }
@@ -752,7 +753,7 @@ function acharCabecalhoProdutos(rows){ // mesma ideia de acharCabecalho, mas cad
     for(const [k, nomes] of Object.entries(CONFIG.COLUNAS_PRODUTOS)) idx[k] = nomes.map(norm).map(x => cab.indexOf(x)).find(x => x >= 0) ?? -1;
     for(const [k, raiz] of [['fornecedor', 'fornec'], ['categoria', 'categ']]) // nome parecido: "DESC FORNECEDOR", "CATEGORIA NIVEL 2"...
       if(idx[k] < 0) idx[k] = cab.findIndex(h => h.includes(raiz) && !NAO_E_NOME.test(h));
-    if(idx.categoria >= 0 && (idx.fornecedor >= 0 || idx.cnpj >= 0)) return { linha: i, idx };
+    if(idx.categoria >= 0 && (idx.fornecedor >= 0 || idx.cnpj >= 0 || idx.plu >= 0)) return { linha: i, idx }; // com PLU já serve (liga os itens das senhas)
   }
   return null;
 }
@@ -777,19 +778,20 @@ function indexarProdutos(nome, resumo){ // resumo: [fornecedor, categoria, cnpj,
 async function carregarProdutos(f){ // arquivo de produtos (PLUs) escolhido na aba Categorias
   try{
     const rows = await lerPlanilha(f, acharCabecalhoProdutos), c = acharCabecalhoProdutos(rows);
-    if(!c) throw new Error('Não encontrei as colunas. O arquivo precisa de uma coluna Categoria e de uma coluna Fornecedor (ou CNPJ).');
+    if(!c) throw new Error('Não encontrei as colunas. O arquivo precisa de uma coluna Categoria e de uma coluna PLU (código do item), Fornecedor ou CNPJ.');
     const g = (r, k) => c.idx[k] < 0 ? '' : r[c.idx[k]];
     const lista = rows.slice(c.linha + 1).map(r => [codigo(g(r, 'plu')), codigo(g(r, 'ean')), String(g(r, 'fornecedor') ?? '').trim(), limparCategoria(g(r, 'categoria')), String(g(r, 'cnpj') ?? '').replace(/\D/g, '')])
-      .filter(x => x[3] && (x[2] || x[4]));
+      .filter(x => x[3] && (x[0] || x[2] || x[4]));
     if(!lista.length) throw new Error('Nenhuma linha com categoria.');
     const cab = rows[c.linha], usadas = Object.entries(c.idx).filter(([, i]) => i >= 0).map(([k, i]) => k.toUpperCase() + ' = "' + String(cab[i]).trim() + '"');
     indexarProdutos(f.name, resumirProdutos(lista)); PRODUTOS.colunas = usadas.join(', ');
     await idbGravar('produtos', { nome: f.name, resumo: PRODUTOS.resumo, colunas: PRODUTOS.colunas }); $('erroProdutos').textContent = '';
+    await usarPlus({ nome: f.name, carregado: new Date().toISOString(), lista: lista.filter(x => x[0]).map(x => [x[0], x[3]]) }, BANCO.ok); // PLU -> categoria (itens das senhas)
     redesenhar();
     if(BANCO.ok) await enviarProdutos(); // o time todo passa a usar este arquivo
   } catch(e){ $('erroProdutos').textContent = 'Não foi possível ler o arquivo de produtos. ' + e.message; }
 }
-async function removerProdutos(){ indexarProdutos('', []); await idbGravar('produtos', null); redesenhar(); } // botão "Remover" do arquivo de produtos
+async function removerProdutos(){ indexarProdutos('', []); await idbGravar('produtos', null); await usarPlus(null); redesenhar(); } // botão "Remover" do arquivo de produtos
 function acharNoCadastro(f){ // fornecedor da base -> fornecedor do arquivo de produtos, pelo nome (sem LTDA, S.A., etc.)
   const k = nucleo(f); if(!k) return null;
   const exato = PRODUTOS.porForn.get(k); if(exato) return exato;
@@ -845,7 +847,7 @@ const historicoCategoria = f => { const m = HIST_CATS.get(nucleo(f)); return m ?
 // ----- Categoria automática -----
 const nivelConfianca = c => c >= CONFIG.CONFIANCA.alta ? 'alta' : c >= CONFIG.CONFIANCA.media ? 'media' : 'baixa';
 const ORIGEM_AUTO = { regra: 'pela regra do fornecedor', cadastro: 'pelo fornecedor no arquivo de produtos', historico: 'pelo histórico de escolhas do time',
-  programacao: 'pelos itens da senha na programação', pedido: 'pelos itens do pedido na programação', aprendido: 'pelo que o fornecedor entrega (programações)' };
+  programacao: 'pelos itens da senha', pedido: 'pelos itens do pedido na programação', aprendido: 'pelo que o fornecedor entrega (programações)' };
 const NOME_CONF = { alta: 'Confiança alta', media: 'Confiança média', baixa: 'Confiança baixa: conferir', manual: 'Escolhida na tela' };
 // Categoria sugerida, com a confiança (0 a 1) e a explicação. A ordem das evidências está no topo desta seção.
 function categoriaAutomatica(d){
@@ -881,6 +883,30 @@ const COLUNAS_PROG = {
 let PROG = new Map(), PROG_ULT = '';           // senha -> { s, d, cd, f, p: [pedidos], c: { categoria: itens }, n }; hora do servidor da última atualização recebida
 let PLU_APRENDIDO = new Map();                // código do produto -> categoria (aprendido das programações)
 let PED_CATS = new Map(), FORN_PROG = new Map(); // pedido -> categorias; fornecedor -> categorias (índices refeitos a cada mudança)
+// PLU -> categoria do arquivo de produtos (aba Categorias). Fica no banco (configuração "plus") e é o que dá a categoria
+// aos itens da planilha de agendamentos. Vale mais que o aprendido das programações.
+let PLU_CAT = new Map(), PLU_INFO = { nome: '', carregado: '' };
+let CATS_SENHA = new Map(), PLUS_SEM_CAT = new Set(); // senha -> { categoria: itens }; PLUs dos itens que não estão no arquivo de PLUs
+const catDoPlu = plu => PLU_CAT.get(plu) || PLU_APRENDIDO.get(plu) || '';
+const catsDe = p => CATS_SENHA.get(p.s) || p.c || {}; // categorias dos itens de uma senha
+function catsDaSenha(p){ // programação: as categorias que vieram nela; agendamentos: a categoria de cada PLU
+  if(p.c && Object.keys(p.c).length) return p.c;
+  const c = {}; for(const plu of p.plus || []){ const cat = catDoPlu(plu); if(cat) c[cat] = (c[cat] || 0) + 1; else PLUS_SEM_CAT.add(plu); }
+  return c;
+}
+function juntarNaProg(novo){ // junta uma senha nova com o que já se sabe dela (programação + agendamentos), sem perder nada
+  const h = PROG.get(novo.s); if(!h){ PROG.set(novo.s, novo); return novo; }
+  if(novo.c && Object.keys(novo.c).length){ h.c = novo.c; h.n = novo.n; }
+  h.plus = [...new Set([...(h.plus || []), ...(novo.plus || [])])]; h.p = [...new Set([...(h.p || []), ...(novo.p || [])])];
+  h.d = h.d || novo.d; h.cd = h.cd || novo.cd; h.f = h.f || novo.f;
+  return h;
+}
+async function usarPlus(v, enviar){ // passa a usar uma lista PLU -> categoria (do arquivo carregado ou do banco); null apaga
+  PLU_CAT = new Map(v?.lista || []); PLU_INFO = { nome: v?.nome || '', carregado: v?.carregado || '' };
+  await idbGravar('plus', v?.lista?.length ? v : null);
+  if(PROG.size) indexarProgramacao();
+  if(enviar && v?.lista?.length) await enviarConfiguracao('plus', v);
+}
 function acharCabecalhoProg(rows){ // linha do cabeçalho da programação (precisa de SENHA, COD. PRODUTO e CATEGORIA)
   for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
     const cab = (rows[i] || []).map(norm), idx = {};
@@ -909,27 +935,28 @@ function lerProgramacao(rows){ // linhas da planilha -> resumo por senha (cada p
   return { lista, itens, cancelados, foraCD, semCat };
 }
 const somaCats = (m, c, peso = 1) => { for(const [k, n] of Object.entries(c)){ const cat = canonCategoria(k) || k; m.set(cat, (m.get(cat) || 0) + n * peso); } return m; }; // soma { categoria: itens } num Map (com o nome padrão da categoria)
-function indexarProgramacao(){ // refaz os índices por pedido e por fornecedor e inclui as categorias da programação na lista
-  PED_CATS = new Map(); FORN_PROG = new Map();
+function indexarProgramacao(){ // refaz as categorias de cada senha e os índices por pedido e por fornecedor; inclui as categorias na lista
+  PED_CATS = new Map(); FORN_PROG = new Map(); CATS_SENHA = new Map(); PLUS_SEM_CAT = new Set();
   for(const p of PROG.values()){
-    for(const ped of p.p || []){ if(!PED_CATS.has(ped)) PED_CATS.set(ped, new Map()); somaCats(PED_CATS.get(ped), p.c); }
-    const k = nucleo(p.f); if(k){ if(!FORN_PROG.has(k)) FORN_PROG.set(k, { nome: p.f, cats: new Map(), senhas: 0 }); const x = FORN_PROG.get(k); somaCats(x.cats, p.c); x.senhas++; } }
+    const c = catsDaSenha(p); CATS_SENHA.set(p.s, c); if(!Object.keys(c).length) continue;
+    for(const ped of p.p || []){ if(!PED_CATS.has(ped)) PED_CATS.set(ped, new Map()); somaCats(PED_CATS.get(ped), c); }
+    const k = nucleo(p.f); if(k){ if(!FORN_PROG.has(k)) FORN_PROG.set(k, { nome: p.f, cats: new Map(), senhas: 0 }); const x = FORN_PROG.get(k); somaCats(x.cats, c); x.senhas++; } }
   somarCategoriasProg(); CACHE_FORN.clear(); CAT_SUJO = true;
 }
 function somarCategoriasProg(){ // categorias que só aparecem na programação entram na lista de categorias do painel
   let novas = 0;
-  for(const p of PROG.values()) for(const k of Object.keys(p.c)){ const ch = chaveCategoria(k); if(ch && !CANON.has(ch)){ CANON.set(ch, limparCategoria(k)); novas++; } }
+  for(const p of PROG.values()) for(const k of Object.keys(catsDe(p))){ const ch = chaveCategoria(k); if(ch && !CANON.has(ch)){ CANON.set(ch, limparCategoria(k)); novas++; } }
   if(novas) CATS = null;
 }
 const divisaoTxt = m => [...m].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${Math.round(n)} ${c}`).join(' · '); // "2 MERC4 · 1 BAZAR2"
 function categoriaPelaProgramacao(d){ // 1) itens da própria senha; 2) itens do mesmo pedido
   const ps = PROG.get(String(d.senha || '').trim());
-  if(ps){ const m = somaCats(new Map(), ps.c), x = distribuicao(m);
-    if(x) return { cat: x.cat, origem: 'programacao', conf: x.share, det: `${x.top} de ${x.total} itens da senha na programação são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') }; }
+  if(ps){ const m = somaCats(new Map(), catsDe(ps)), x = distribuicao(m);
+    if(x) return { cat: x.cat, origem: 'programacao', conf: x.share, det: `${x.top} de ${x.total} itens da senha são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') }; }
   const peds = [...new Set((String(d.pedidos || '').match(/\d{5,}/g) || []).map(x => x.replace(/^0+/, '')))], m = new Map();
   for(const ped of peds){ const c = PED_CATS.get(ped); if(c) for(const [k, n] of c) m.set(k, (m.get(k) || 0) + n); }
   const x = distribuicao(m);
-  return x ? { cat: x.cat, origem: 'pedido', conf: x.share * .95, det: `${x.top} de ${x.total} itens do pedido ${peds.join(', ')} na programação são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') } : null;
+  return x ? { cat: x.cat, origem: 'pedido', conf: x.share * .95, det: `${x.top} de ${x.total} itens do pedido ${peds.join(', ')} são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') } : null;
 }
 function categoriaAprendida(d){ // o que o fornecedor costuma entregar, pelas programações carregadas
   const e = FORN_PROG.get(nucleo(d.fornecedor)) || FORN_PROG.get(nucleo(nomeForn(d))); if(!e) return null;
@@ -940,14 +967,55 @@ async function salvarProgLocal(){ await idbGravar('programacao', { url: CONFIG.S
 async function carregarProgramacao(rows, nome){ // planilha da programação escolhida em "Carregar planilha"
   const r = lerProgramacao(rows);
   if(!r.lista.length){ $('aviso').textContent = `Programação ${nome}: nenhuma senha dos CDs ${nomesCDs()} com item e categoria` + (r.cancelados ? ` (${r.cancelados} itens cancelados ignorados)` : '') + '.'; return; }
-  for(const p of r.lista) PROG.set(p.s, p);
+  const juntos = r.lista.map(juntarNaProg); // não perde os PLUs que vieram da planilha de agendamentos
   indexarProgramacao(); await salvarProgLocal();
   redesenhar();
   const comItens = todosRegistros().filter(d => d.categoriaOrigem === 'programacao' || d.categoriaOrigem === 'pedido').length;
   $('aviso').textContent = `Programação ${nome}: ${r.lista.length} ${r.lista.length === 1 ? 'senha' : 'senhas'}, ${r.itens} itens`
     + (r.cancelados ? ` · ${r.cancelados} itens cancelados ignorados` : '') + (r.foraCD ? ` · ${r.foraCD} itens de outros CDs ignorados` : '') + (r.semCat ? ` · ${r.semCat} itens sem categoria` : '')
     + ` · ${comItens} ${comItens === 1 ? 'NF com divergência tem' : 'NFs com divergência têm'} agora a categoria pelos itens da senha ou do pedido.`;
-  if(BANCO.ok) await enviarProgramacao(r.lista);
+  if(BANCO.ok) await enviarProgramacao(juntos);
+}
+// Planilha de itens dos agendamentos: uma linha por item (ID de Agendamento = senha, Código do Item = PLU, Unidade Destino = CD).
+// Não traz a categoria: ela sai do arquivo de PLUs. Itens cancelados ou excluídos e de outros destinos ficam de fora.
+const COLUNAS_ITENS = { senha: ['id de agendamento'], plu: ['codigo do item'], pedido: ['codigo do pedido', 'numero do pedido'], fornecedor: ['fornecedor'],
+  destino: ['unidade destino'], agenda: ['data de agendamento'], status: ['status'], excluido: ['excluido'] };
+function acharCabecalhoItens(rows){ // linha do cabeçalho da planilha de agendamentos (precisa de ID de Agendamento e Código do Item)
+  for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
+    const cab = (rows[i] || []).map(norm), idx = {};
+    for(const [k, nomes] of Object.entries(COLUNAS_ITENS)) idx[k] = nomes.map(norm).map(x => cab.indexOf(x)).find(x => x >= 0) ?? -1;
+    if(idx.senha >= 0 && idx.plu >= 0) return { linha: i, idx };
+  }
+  return null;
+}
+function lerItens(rows){ // linhas -> uma entrada por senha com os PLUs (cada PLU uma vez) e os pedidos
+  const c = acharCabecalhoItens(rows), g = (r, k) => c.idx[k] < 0 ? '' : (r[c.idx[k]] ?? ''), por = new Map();
+  let itens = 0, cancelados = 0, foraCD = 0;
+  for(const r of rows.slice(c.linha + 1)){
+    const senha = String(g(r, 'senha')).trim(), plu = codigo(g(r, 'plu')); if(!senha || !plu) continue; // linha vazia
+    if(/cancel/.test(norm(g(r, 'status'))) || norm(g(r, 'excluido')) === 'sim'){ cancelados++; continue; }
+    const cd = codigoDoCD(g(r, 'destino')); if(!cd){ foraCD++; continue; }
+    let p = por.get(senha);
+    if(!p){ const ag = paraData(g(r, 'agenda')); p = { s: senha, d: ag ? ag.toISOString() : null, cd, f: String(g(r, 'fornecedor')).trim(), p: [], c: {}, plus: [] }; por.set(senha, p); }
+    const ped = String(g(r, 'pedido')).split('-')[0].replace(/\D/g, '').replace(/^0+/, ''); if(ped && !p.p.includes(ped)) p.p.push(ped); // "21316674-915" -> 21316674
+    if(!p.plus.includes(plu)){ p.plus.push(plu); itens++; }
+  }
+  return { lista: [...por.values()], itens, cancelados, foraCD };
+}
+async function carregarItens(rows, nome){ // planilha de itens dos agendamentos escolhida em "Carregar planilha"
+  const r = lerItens(rows);
+  if(!r.lista.length){ $('aviso').textContent = `Itens por senha ${nome}: nenhuma senha dos CDs ${nomesCDs()} com item` + (r.cancelados ? ` (${r.cancelados} itens cancelados ignorados)` : '') + '.'; return; }
+  const juntos = r.lista.map(juntarNaProg);
+  indexarProgramacao(); await salvarProgLocal();
+  redesenhar();
+  const semCat = r.lista.reduce((a, p) => a + p.plus.filter(plu => !catDoPlu(plu)).length, 0);
+  const comItens = todosRegistros().filter(d => d.categoriaOrigem === 'programacao' || d.categoriaOrigem === 'pedido').length;
+  $('aviso').textContent = `Itens por senha ${nome}: ${r.lista.length} ${r.lista.length === 1 ? 'senha' : 'senhas'}, ${r.itens} itens`
+    + (r.cancelados ? ` · ${r.cancelados} itens cancelados ou excluídos ignorados` : '') + (r.foraCD ? ` · ${r.foraCD} itens de outros destinos ignorados` : '')
+    + (!PLU_CAT.size && !PLU_APRENDIDO.size ? ' · carregue o arquivo de PLUs (aba Categorias) para os itens ganharem categoria'
+      : semCat ? ` · ${semCat} itens com PLU fora do arquivo de PLUs (atualize o arquivo na aba Categorias)` : '')
+    + ` · ${comItens} ${comItens === 1 ? 'NF com divergência tem' : 'NFs com divergência têm'} agora a categoria pelos itens da senha ou do pedido.`;
+  if(BANCO.ok) await enviarProgramacao(juntos);
 }
 async function enviarProgramacao(lista){ // grava os resumos no banco (em lotes); sem a tabela, fica só neste navegador
   if(!BANCO.ok || BANCO.semProg) return;
@@ -958,7 +1026,7 @@ async function buscarProgramacao(){ // traz do banco os resumos novos (os colega
   if(BANCO.semProg) return 0;
   try{ const l = await baixarTudo('programacao', 'senha,dados,alterado', 'senha', filtroDesde(PROG_ULT));
     let mudou = 0;
-    for(const x of l){ if(x.dados?.c){ PROG.set(x.senha, x.dados); mudou++; } if(x.alterado > PROG_ULT) PROG_ULT = x.alterado; }
+    for(const x of l){ if(x.dados?.c || x.dados?.plus){ PROG.set(x.senha, x.dados); mudou++; } if(x.alterado > PROG_ULT) PROG_ULT = x.alterado; }
     if(mudou){ indexarProgramacao(); salvarProgLocal(); }
     return mudou; }
   catch(e){ if(tabelaFaltando(e)){ BANCO.semProg = true; return 0; } throw e; }
@@ -1009,7 +1077,7 @@ function responsavelDe(cat){ // pela categoria exata; se não houver, por uma li
    CD, período, turno, categoria, situação e fornecedor. Valem para o Painel e a Base detalhada
    (datas e turno pela DATA/HORA AGENDA).
    ===================================================================== */
-const FILTRO = { periodo: 'tudo', de: null, ate: null, turno: '', cat: '', sit: '', forn: '', cd: '' };
+const FILTRO = { periodo: 'tudo', de: null, ate: null, turno: '', cat: '', sit: '', tipo: '', forn: '', cd: '' };
 function lerFiltros(){ // lê os campos do topo e calcula o intervalo de datas (de: inclusive, ate: exclusive)
   const p = $('fPeriodo').value, hoje = diaSoma(new Date(), 0), amanha = diaSoma(hoje, 1);
   const deCampo = v => v ? new Date(v + 'T00:00') : null;
@@ -1017,11 +1085,11 @@ function lerFiltros(){ // lê os campos do topo e calcula o intervalo de datas (
     mes: [new Date(hoje.getFullYear(), hoje.getMonth(), 1), amanha], mesant: [new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1), new Date(hoje.getFullYear(), hoje.getMonth(), 1)],
     custom: [deCampo($('fDe').value), $('fAte').value ? diaSoma(deCampo($('fAte').value), 1) : null] };
   [FILTRO.de, FILTRO.ate] = faixas[p] || faixas.tudo;
-  Object.assign(FILTRO, { periodo: p, turno: $('fTurno').value, cat: $('fCat').value, sit: $('fSit').value, forn: norm($('fForn').value), cd: $('fCD').value });
+  Object.assign(FILTRO, { periodo: p, turno: $('fTurno').value, cat: $('fCat').value, sit: $('fSit').value, tipo: $('fTipo').value, forn: norm($('fForn').value), cd: $('fCD').value });
   gravarTexto(CHAVES.cd, FILTRO.cd); // lembra o CD neste computador
   $('fDatas').classList.toggle('hidden', p !== 'custom');
 }
-const filtroAtivo = () => !!(FILTRO.de || FILTRO.ate || FILTRO.turno !== '' || FILTRO.cat || FILTRO.sit || FILTRO.forn); // algum filtro além do CD?
+const filtroAtivo = () => !!(FILTRO.de || FILTRO.ate || FILTRO.turno !== '' || FILTRO.cat || FILTRO.sit || FILTRO.tipo || FILTRO.forn); // algum filtro além do CD?
 const SITUACOES = { // filtro "Situação": o que entra em cada opção
   abertas: d => !d.encerrada, encerradas: d => d.encerrada, fora: d => FORA_DO_PRAZO.has(prazoC(d).nivel), pedir: d => prazoC(d).nivel === 'vencido',
   recusar: d => ['avaliar', 'recusar'].includes(prazoC(d).nivel), conferir: d => d.confianca?.nivel === 'baixa', sem: d => !d.status, chamado: d => d.status === 'chamado', prioridade: d => d.status === 'prioridade',
@@ -1032,6 +1100,7 @@ function passaFiltro(d){ // a senha entra nos filtros do topo? (datas e turno pe
   if((f.de || f.ate) && (!ag || (f.de && ag < f.de) || (f.ate && ag >= f.ate))) return false;
   if(f.turno !== '' && (!ag || !noTurno(ag, CONFIG.TURNOS[+f.turno]))) return false;
   if(f.sit && SITUACOES[f.sit] && !SITUACOES[f.sit](d)) return false;
+  if(f.tipo && d.tipo !== f.tipo) return false; // comercial, tributária ou não informado
   if(f.forn && !norm(nomeForn(d)).includes(f.forn) && !norm(d.fornecedor).includes(f.forn)) return false;
   if(f.cd && d.cdCod !== f.cd) return false;
   if(f.cat){
@@ -1045,7 +1114,7 @@ function passaFiltroSemFornecedor(d){ const f = FILTRO.forn; FILTRO.forn = ''; t
 function passaFiltroSemData(d){ const f = { ...FILTRO }; FILTRO.de = FILTRO.ate = null; try{ return passaFiltro(d); } finally{ Object.assign(FILTRO, f); } } // para a exportação (as datas são as do quadro de exportação)
 function aplicarFiltros(){ LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; lerFiltros(); redesenhar(); } // depois de mudar um filtro: Base volta ao começo e a tela é refeita
 function limparFiltro(id){ // tira um filtro (ou todos, menos o CD)
-  const ids = id === 'todos' ? ['fPeriodo', 'fTurno', 'fCat', 'fSit', 'fForn'] : [id];
+  const ids = id === 'todos' ? ['fPeriodo', 'fTurno', 'fCat', 'fSit', 'fTipo', 'fForn'] : [id];
   for(const x of ids){ if(x === 'fPeriodo'){ $('fPeriodo').value = 'tudo'; $('fDe').value = $('fAte').value = ''; } else $(x).value = ''; }
   aplicarFiltros();
 }
@@ -1192,6 +1261,7 @@ async function abrirBancoSupabase(){ // depois do login (ou com o login guardado
     if(!(await buscarConfiguracoes(true)) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
       if(RESPONSAVEIS.lista.length) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
       if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); }
+    if(!BANCO.semConfig && !BANCO.temPlus && PLU_CAT.size) await enviarConfiguracao('plus', { ...PLU_INFO, lista: [...PLU_CAT] }); // PLUs que só estavam neste navegador
     const progAntes = PROG_ULT; await buscarProgramacao(); // resumos das programações que o time já carregou
     if(!BANCO.semProg && PROG.size && !progAntes && !PROG_ULT) await enviarProgramacao([...PROG.values()]); // programação que só estava neste navegador
     BANCO.ok = true; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
@@ -1260,6 +1330,7 @@ async function buscarConfiguracoes(tudo){ // traz as configurações do time; se
   try{ const l = await sb(`/rest/v1/configuracoes?select=chave,valor,alterado${tudo ? '' : desde('configuracoes')}`); let mudou = 0;
     for(const c of l){ if(!tudo && c.alterado <= BANCO.ult.configuracoes) continue;
       if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; }
+      if(c.chave === 'plus' && Array.isArray(c.valor?.lista)){ BANCO.temPlus = true; await usarPlus(c.valor); mudou++; }
       if(c.chave === 'fornecedores' && Array.isArray(c.valor?.manuais)){ UNIOES = c.valor; gravarSalvo(UNIOES, CHAVES.fornecedores); CAT_SUJO = true; mudou++; } }
     anotar('configuracoes', l); BANCO.semConfig = false; return mudou; }
   catch(e){ if(tabelaFaltando(e)){ BANCO.semConfig = true; return 0; } throw e; }
@@ -1377,9 +1448,10 @@ function desenharFiltrosAtivos(){ // etiquetas com cada filtro aplicado (× tira
   if(f.turno !== '') e.push(['fTurno', textoOpcao('fTurno')]);
   if(f.cat) e.push(['fCat', 'Categoria: ' + textoOpcao('fCat')]);
   if(f.sit) e.push(['fSit', 'Situação: ' + textoOpcao('fSit')]);
+  if(f.tipo) e.push(['fTipo', 'Tipo: ' + textoOpcao('fTipo')]);
   if(f.forn) e.push(['fForn', 'Fornecedor: ' + $('fForn').value]);
   const ativos = new Set(e.map(x => x[0]));
-  for(const id of ['fCD', 'fPeriodo', 'fTurno', 'fCat', 'fSit', 'fForn']) $(id).closest('.campo').classList.toggle('ativo', ativos.has(id));
+  for(const id of ['fCD', 'fPeriodo', 'fTurno', 'fCat', 'fSit', 'fTipo', 'fForn']) $(id).closest('.campo').classList.toggle('ativo', ativos.has(id));
   $('fDatas').classList.toggle('ativo', ativos.has('fPeriodo'));
   const semCD = e.filter(x => x[0] !== 'fCD').length;
   $('filtrosAtivos').innerHTML = !e.length ? '<span class="fa-rot">Sem filtros: mostrando tudo</span>'
@@ -1409,15 +1481,16 @@ function desenharPainel(){ // aba Painel inteira
   const kpis = [
     // resolvidas / total com divergência num quadro só (clicar mostra as resolvidas)
     { v: `${resolv}<i class="kpi-total">/${dv.length}</i>`, t: 'NFs com divergência', cor: 'pri', sit: 'resolvida', sub: `${resolv} resolvidas de ${dv.length} · ${abertas} em aberto · ${rec} recusadas` },
-    { v: dv.filter(d => d.tipo === 'com').length, t: 'comerciais', cor: 'com' },
-    { v: dv.filter(d => d.tipo === 'tri').length, t: 'tributárias', cor: 'tri' },
+    { v: dv.filter(d => d.tipo === 'com').length, t: 'comerciais', cor: 'com', tipo: 'com' },
+    { v: dv.filter(d => d.tipo === 'tri').length, t: 'tributárias', cor: 'tri', tipo: 'tri' },
     { v: abertas, t: 'em aberto', cor: 'mu', sit: 'abertas' },
     { v: fora, t: 'fora do prazo', cor: 'abx', sit: 'fora', cls: fora ? 'alerta' : '' },
     { v: rec, t: 'recusadas', cor: 'abx', sit: 'recusa' },
     { v: dv.filter(d => d.tipo === 'nd').length, t: 'tipo não informado', cor: 'mu', so: dv.some(d => d.tipo === 'nd') }];
-  $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { const sel = k.sit && FILTRO.sit === k.sit;
-    const ini = k.sit ? `<button type="button" data-sit="${k.sit}" aria-pressed="${sel}" title="${sel ? 'Filtro aplicado: clique para tirar' : 'Clique para ver estas NFs na Base detalhada'}"` : '<div';
-    return `${ini} class="kpi ${k.cls || ''}${sel ? ' sel' : ''}" style="--cor:var(--${k.cor})"><span>${k.t}</span><b>${k.v}</b>${k.sub ? `<small>${esc(k.sub)}</small>` : ''}${sel ? '<em class="kpi-filtro">✓ filtrando</em>' : ''}</${k.sit ? 'button' : 'div'}>`; }).join('');
+  $('kpis').innerHTML = kpis.filter(k => k.so !== false).map(k => { // indicador com sit (situação) ou tipo é um botão que filtra
+    const clica = k.sit || k.tipo, sel = k.sit ? FILTRO.sit === k.sit : k.tipo ? FILTRO.tipo === k.tipo : false;
+    const ini = clica ? `<button type="button" ${k.sit ? `data-sit="${k.sit}"` : `data-tipo-kpi="${k.tipo}"`} aria-pressed="${sel}" title="${sel ? 'Filtro aplicado: clique para tirar' : 'Clique para ver estas NFs na Base detalhada'}"` : '<div';
+    return `${ini} class="kpi ${k.cls || ''}${sel ? ' sel' : ''}" style="--cor:var(--${k.cor})"><span>${k.t}</span><b>${k.v}</b>${k.sub ? `<small>${esc(k.sub)}</small>` : ''}${sel ? '<em class="kpi-filtro">✓ filtrando</em>' : ''}</${clica ? 'button' : 'div'}>`; }).join('');
 
   desenharTopFornecedores(dv, temCat);
   desenharDispersao(dv); desenharFornecedorDetalhe(dv);
@@ -1491,7 +1564,7 @@ function desenharFornecedorDetalhe(dv){ // com um fornecedor filtrado: desempenh
 
 // ----- Gráfico quantidade × tempo -----
 function passoHoras(max){ for(const s of [.25, .5, 1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 168]) if(max / s <= 5) return s; return Math.ceil(max / 5 / 168) * 168; }
-const CLASSES_DISP = { crit: ['Muitas e demoradas', 'abx'], lento: ['Poucas, mas demoradas', 'tri'], muitas: ['Muitas, mas rápidas', 'com'], ok: ['Poucas e rápidas', 'mu'] };
+const CLASSES_DISP = { crit: ['Muitas e demoradas', 'abx'], lento: ['Poucas e demoradas', 'tri'], muitas: ['Muitas e rápidas', 'com'], ok: ['Poucas e rápidas', 'mu'] };
 function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x) × tempo médio por chamado (y), com legenda e lista dos que precisam de atenção
   const todosPts = [...agrupar(dv, nomeForn)].map(([nome, l]) => ({ nome, total: l.length, t: mediaTempo(l) })).filter(p => p.t.media != null);
   const min = CONFIG.DISPERSAO_MIN_DIV, pts = todosPts.filter(p => p.total >= min || norm(p.nome) === FILTRO.forn).sort((a, b) => b.total - a.total).slice(0, 30), ocultos = todosPts.length - pts.length;
@@ -1517,13 +1590,20 @@ function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x)
     caixas.push({ y, x1: dir ? x : x - w, x2: dir ? x + w : x });
     return `<text x="${x}" y="${y}" class="pt-nome" text-anchor="${dir ? 'start' : 'end'}">${esc(nome)}</text>`; }).join('');
   const conta = c => pts.filter(p => p.cl === c).length;
-  $('pDisp').innerHTML = '<div class="disp-legenda">' + Object.entries(CLASSES_DISP).map(([c, [t, cor]]) => `<span><i style="background:var(--${cor})"></i>${t} <b>${conta(c)}</b></span>`).join('') + '</div>'
+  // Nome de cada canto do gráfico (quem cai ali) e o valor das linhas do meio, escritos dentro do gráfico
+  const cantos = [['lento', L + 8, T + 14, 'start'], ['crit', W - R - 8, T + 14, 'end'], ['ok', L + 8, H - B - 8, 'start'], ['muitas', W - R - 8, H - B - 8, 'end']]
+    .map(([c, x, y, a]) => `<text x="${x}" y="${y}" class="quad-nome ${c}" text-anchor="${a}">${CLASSES_DISP[c][0].toUpperCase()}</text>`).join('');
+  const meios = `<text x="${X(medX) + 4}" y="${H - B - 22}" class="med-rot">meio: ${nf(medX)} div.</text><text x="${L + 4}" y="${Y(medY) - 5}" class="med-rot">meio: ${hh(medY)}</text>`;
+  $('pDisp').innerHTML = '<p class="disp-como"><b>Como ler:</b> cada bolinha é um fornecedor. Quanto <b>mais à direita</b>, mais divergências; quanto <b>mais alto</b>, mais tempo para resolver cada chamado. '
+    + 'As linhas tracejadas dividem os fornecedores ao meio. O canto de <b>cima à direita</b> (fundo avermelhado) reúne os que mais precisam de atenção: eles estão listados ao lado. Clique numa bolinha para ver só aquele fornecedor.</p>'
+    + '<div class="disp-legenda">' + Object.entries(CLASSES_DISP).map(([c, [t, cor]]) => `<span><i style="background:var(--${cor})"></i>${t} <b>${conta(c)}</b></span>`).join('') + '</div>'
     + '<div class="disp-grade"><svg viewBox="0 0 ' + W + ' ' + H + '" class="dispersao" role="img" aria-label="Fornecedores: quantidade de divergências e tempo médio por chamado">'
     + `<rect x="${X(medX)}" y="${T}" width="${Math.max(0, W - R - X(medX))}" height="${Math.max(0, Y(medY) - T)}" class="quad-crit"/>` + grade
     + `<line x1="${X(medX)}" x2="${X(medX)}" y1="${T}" y2="${H - B}" class="mediana"/><line x1="${L}" x2="${W - R}" y1="${Y(medY)}" y2="${Y(medY)}" class="mediana"/>`
     + `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="base"/><line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" class="base"/>`
-    + `<text x="${(L + W - R) / 2}" y="${H - 8}" class="eixo-rot" text-anchor="middle">Quantidade de divergências (escala comprimida: espaça os números baixos)</text>`
-    + `<text x="14" y="${(T + H - B) / 2}" class="eixo-rot" text-anchor="middle" transform="rotate(-90 14 ${(T + H - B) / 2})">Tempo médio por chamado</text>`
+    + `<text x="${(L + W - R) / 2}" y="${H - 8}" class="eixo-rot" text-anchor="middle">Quantidade de divergências →</text>`
+    + `<text x="14" y="${(T + H - B) / 2}" class="eixo-rot" text-anchor="middle" transform="rotate(-90 14 ${(T + H - B) / 2})">Tempo médio por chamado →</text>`
+    + cantos + meios
     + pts.map(p => { const sel = norm(p.nome) === FILTRO.forn; // um círculo por fornecedor (o filtrado fica maior)
       return `<circle cx="${p.cx}" cy="${p.cy}" r="${sel ? 8 : 5.5}" class="pt ${p.cl}${sel ? ' sel' : ''}" data-forn="${esc(p.nome)}" tabindex="0">`
         + `<title>${esc(p.nome)}: ${p.total} divergências · ${NOME_METRICA[METRICA]} médio por chamado ${hh(p.t.media)} (${p.t.n} resolvidos). Clique para ver só este fornecedor.</title></circle>`; }).join('')
@@ -1531,8 +1611,8 @@ function desenharDispersao(dv){ // fornecedores: quantidade de divergências (x)
     + '<aside class="disp-lista"><h3>Precisam de atenção</h3>' + (atencao.length ? atencao.slice(0, 6).map((p, i) => `<button type="button" class="disp-item" data-forn="${esc(p.nome)}" title="Ver só este fornecedor">`
       + `<span class="disp-n">${i + 1}</span><span class="disp-nome">${esc(p.nome)}</span><span class="disp-det">${p.total} div. · ${hh(p.t.media)} por chamado</span></button>`).join('')
       : '<p class="vazio">Nenhum fornecedor com muitas divergências e tempo alto ao mesmo tempo.</p>') + '</aside></div>'
-    + `<p class="vazio legenda-mini">Cada ponto é um fornecedor. As linhas tracejadas são as medianas (o meio do grupo): à direita, mais divergências; acima, mais tempo por chamado. Mostrando ${pts.length} fornecedores com ${min} ou mais divergências`
-    + (ocultos ? ` (${ocultos} com menos ficaram de fora)` : '') + `. Tempo: ${NOME_METRICA[METRICA]}. Passe o mouse num ponto para ver o fornecedor.</p>`;
+    + `<p class="vazio legenda-mini">Mostrando ${pts.length} fornecedores com ${min} ou mais divergências` + (ocultos ? ` (${ocultos} com menos ficaram de fora)` : '')
+    + `. Tempo: ${NOME_METRICA[METRICA]}. A escala da quantidade é comprimida para separar os fornecedores com poucas divergências. Passe o mouse numa bolinha para ver o nome e os números.</p>`;
 }
 
 // ----- Evolução e dias da semana -----
@@ -1570,7 +1650,7 @@ function desenharDiasSemana(dv){ // comparação entre os dias da semana: total 
   for(const d of dv) if(d.agenda) tot[d.agenda.getDay()][d.tipo]++;
   const ordem = [1, 2, 3, 4, 5, 6, 0], med = w => ocorr[w] ? (tot[w].com + tot[w].tri + tot[w].nd) / ocorr[w] : 0, mx = Math.max(...ordem.map(med)) || 1, maior = ordem.reduce((a, w) => med(w) > med(a) ? w : a, 1);
   $('pDias').innerHTML = ordem.map(w => { const t = tot[w], n = t.com + t.tri + t.nd, m = med(w);
-    return `<div class="row dia-row${w === maior && n ? ' maior' : ''}"><div class="top"><span>${DIAS_SEMANA[w]}</span><b>${nf(m)} <small>por dia · ${n} no total (${ocorr[w]} ${ocorr[w] === 1 ? 'dia' : 'dias'})</small></b></div>`
+    return `<div class="row dia-row${w === maior && n ? ' maior' : ''}"><div class="top"><span>${DIAS_SEMANA[w]}</span><b>${Math.round(m)} <small>por dia, em média · ${n} no total (${ocorr[w]} ${ocorr[w] === 1 ? 'dia' : 'dias'})</small></b></div>`
       + `<div class="tr" style="display:flex;width:${m / mx * 100}%">` + [['com', t.com], ['tri', t.tri], ['nd', t.nd]].filter(([, x]) => x).map(([k, x]) => `<div class="fl ${k}" style="width:${x / n * 100}%;border-radius:0"></div>`).join('') + '</div></div>'; }).join('')
     + '<p class="vazio legenda-mini">Média = divergências daquele dia da semana ÷ quantas vezes ele aparece no período. Assim um período com mais segundas não distorce a comparação. Para olhar dias específicos, use o Período do topo (Escolher datas…).</p>';
 }
@@ -1597,10 +1677,11 @@ function desenharAbertura(dv){ // horário de abertura do chamado × tempo de re
     + '<p class="vazio legenda-mini">Chamados abertos em cada hora do dia (pelo início registrado). Verde: dentro do expediente. Âmbar: perto do fim. Vermelho: fora do expediente.</p>';
   // Categorias × faixa de abertura (tempo útil médio, com o corrido ao passar o mouse)
   const cats = [...agrupar(eleg, d => d.categoria)].sort((a, b) => b[1].length - a[1].length).slice(0, 12);
-  $('pAberturaCat').innerHTML = !cats.length ? '' : `<table class="tab-simples"><thead><tr><th>Categoria</th>${ordemF.map(f => `<th><i class="bola f-${f}"></i>${FAIXAS[f]}</th>`).join('')}</tr></thead><tbody>`
+  $('pAberturaCat').innerHTML = !cats.length ? '' : `<table class="tab-simples"><thead><tr><th>Categoria</th>${ordemF.map(f => `<th><i class="bola f-${f}"></i>${FAIXAS[f]}${f === 'naoUtil' ? ' (qtd.)' : ''}</th>`).join('')}</tr></thead><tbody>`
     + cats.map(([c, l]) => `<tr><td>${esc(c)}</td>` + ordemF.map(f => { const x = l.filter(d => faixaAbertura(inicioTempo(d)) === f);
+      if(f === 'naoUtil') return x.length ? `<td><b>${x.length}</b> <small class="vazio">${x.length === 1 ? 'chamado' : 'chamados'}</small></td>` : '<td class="vazio">–</td>'; // sem plantão conhecido: só a quantidade
       return x.length ? `<td title="Tempo corrido médio: ${hh(media(x, horas))}">${hh(media(x, horasUteis))} <small class="vazio">(${x.length})</small></td>` : '<td class="vazio">–</td>'; }).join('') + '</tr>').join('') + '</tbody></table>'
-    + '<p class="vazio legenda-mini">Tempo útil médio por categoria e faixa de abertura (quantidade de chamados entre parênteses). Passe o mouse para ver o tempo corrido.</p>';
+    + '<p class="vazio legenda-mini">Tempo útil médio por categoria e faixa de abertura (quantidade de chamados entre parênteses; passe o mouse para ver o tempo corrido). Em fim de semana e feriado aparece só a quantidade de chamados, porque não dá para saber quem estava de plantão.</p>';
 }
 
 function topCategoriasPorTempo(tipo){ // categorias com maior tempo MÉDIO de resolução: soma dos tempos ÷ quantidade de chamados resolvidos com início registrado
@@ -1669,7 +1750,7 @@ function seletorCategoria(d){ // caixa de seleção da categoria de uma NF na Ba
   const atual = d.categoria === SEM_CATEGORIA ? '' : d.categoria, opc = o => `<option value="${esc(o)}"${o === atual ? ' selected' : ''}>${esc(o)}</option>`;
   const cats = listaCategorias(), naLista = Object.values(cats).some(l => l.includes(atual)), auto = ORIGEM_AUTO[d.categoriaOrigem];
   const cf = d.confianca, prog = d.categoriaOrigem === 'programacao'; // senha achada na programação: categoria certa, sem confiança nem "sugerida"
-  const titulo = prog ? `Pelos itens da senha na programação de agendas: ${atual}.\n${cf.det}.`
+  const titulo = prog ? `Pelos itens da senha: ${atual}.\n${cf.det}.`
     : auto ? `Sugerida ${auto}: ${atual}.\n${NOME_CONF[cf.nivel]} (${pct(cf.pct)}). ${cf.det}.\nEscolha na lista para confirmar ou trocar.` : (atual || 'Escolha a categoria');
   const selo = auto && cf.nivel === 'baixa' ? '<span class="conf-icone" title="' + esc(titulo) + '" aria-label="Categoria a conferir">⚠</span>' : '';
   return `<span class="cel-cat">${selo}<select class="sel-cat${auto && !prog ? ' auto conf-' + cf.nivel : ''}" data-cat="${esc(d.id)}" aria-label="Categoria da NF ${esc(d.nf)}" title="${esc(titulo)}">`
@@ -1714,14 +1795,14 @@ function desenharBase(){ // tabela da Base detalhada: busca, ordem por urgência
 }
 
 // ----- Atalhos do Painel para a Base e o "Voltar" -----
-const IDS_FILTROS = ['fCD', 'fPeriodo', 'fDe', 'fAte', 'fTurno', 'fCat', 'fSit', 'fForn'];
+const IDS_FILTROS = ['fCD', 'fPeriodo', 'fDe', 'fAte', 'fTurno', 'fCat', 'fSit', 'fTipo', 'fForn'];
 let VOLTAR = null, TROCA_PROGRAMADA = false; // tela de onde a pessoa veio (aba e filtros), para o botão "Voltar"
 const abaAtual = () => document.querySelector('.tab.on')?.dataset.aba || 'painel';
 const NOME_ABA = { painel: 'Painel', base: 'Base detalhada', categorias: 'Categorias', ia: 'Perguntas', ajuda: 'Como usar' };
 function irParaAba(a){ TROCA_PROGRAMADA = true; document.querySelector(`.tab[data-aba="${a}"]`).click(); TROCA_PROGRAMADA = false; } // troca de aba pelo código (sem apagar o "Voltar")
-function irParaBase(sit, forn, rotulo){ // atalho dos indicadores e fornecedores: guarda a tela atual, filtra e abre a Base detalhada
+function irParaBase(sit, forn, rotulo, tipo){ // atalho dos indicadores e fornecedores: guarda a tela atual, filtra e abre a Base detalhada
   VOLTAR = { aba: abaAtual(), vals: Object.fromEntries(IDS_FILTROS.map(id => [id, $(id).value])), rotulo };
-  if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn;
+  if(sit != null) $('fSit').value = sit; if(forn != null) $('fForn').value = forn; if(tipo != null) $('fTipo').value = tipo;
   aplicarFiltros(); irParaAba('base'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 function voltar(){ // volta para a aba e os filtros de antes do atalho
   if(!VOLTAR) return; const v = VOLTAR; VOLTAR = null;
@@ -1741,8 +1822,12 @@ function filtrarFornecedor(nome){ $('fForn').value = norm(nome) === FILTRO.forn 
    ===================================================================== */
 function desenharCategorias(){ // aba Categorias: resumo do cadastro, regras e quantas NFs receberam categoria sugerida
   const vs = todas(), conta = o => vs.filter(d => d.categoriaOrigem === o).length;
-  $('resumoProdutos').innerHTML = PRODUTOS.total ? `<b>${esc(PRODUTOS.nome)}</b>: ${PRODUTOS.total} produtos de ${PRODUTOS.porForn.size} fornecedores.`
+  $('resumoProdutos').innerHTML = PRODUTOS.total ? `<b>${esc(PRODUTOS.nome)}</b>: ${PRODUTOS.total} produtos` + (PRODUTOS.porForn.size ? ` de ${PRODUTOS.porForn.size} fornecedores` : '') + '.'
     + (PRODUTOS.colunas ? `<br><span class="mini">Colunas usadas: ${esc(PRODUTOS.colunas)}</span>` : '') : 'Nenhum arquivo de produtos carregado.';
+  const diasPlu = PLU_INFO.carregado ? Math.floor((Date.now() - Date.parse(PLU_INFO.carregado)) / 864e5) : null; // lembrete de atualizar a cada 6 meses
+  if(PLU_CAT.size) $('resumoProdutos').innerHTML += `<br><span class="mini"><b>${PLU_CAT.size}</b> PLUs com categoria (ligam os itens das senhas à categoria)`
+    + (diasPlu != null ? ` · atualizado em ${dataBR(new Date(PLU_INFO.carregado))}` : '') + '</span>'
+    + (diasPlu > 180 ? ' <span class="txt-alerta">Faz mais de 6 meses: carregue o arquivo atualizado.</span>' : '');
     // Fornecedores da base x arquivo: com quem cada um foi ligado. Quem não está no arquivo, mas já tem categoria
   // (por uma regra ou escolhida em todas as NFs dele), deixa de aparecer como pendente.
   const porForn = agrupar(vs, nomeForn), ligados = [], resolvidos = [], fora = [];
@@ -1804,9 +1889,12 @@ function desenharUnioes(){ // quadro de fornecedores unificados (aba Categorias)
 function desenharProgramacao(){ // quadro da programação de agendas (aba Categorias)
   const l = [...PROG.values()], datas = l.map(p => p.d && new Date(p.d)).filter(Boolean).sort((a, b) => a - b), todasNFs = todosRegistros();
   const conta = o => todasNFs.filter(d => d.categoriaOrigem === o && !d.cancelada).length;
-  $('resumoProg').innerHTML = !l.length ? 'Nenhuma programação carregada ainda. Carregue a planilha "Programação de agendas" pelo botão <b>Carregar planilha</b> (o painel reconhece pelo cabeçalho).'
-    : `<b>${l.length}</b> senhas e <b>${l.reduce((a, p) => a + p.n, 0)}</b> itens nas programações carregadas` + (datas.length ? ` (agendas de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))})` : '')
-      + ` · <b>${FORN_PROG.size}</b> fornecedores aprendidos · <b>${PLU_APRENDIDO.size}</b> códigos de produto.`
+  const itens = l.reduce((a, p) => a + Object.values(catsDe(p)).reduce((x, y) => x + y, 0), 0), comPlus = l.filter(p => p.plus?.length).length;
+  $('resumoProg').innerHTML = !l.length ? 'Nenhuma planilha de itens carregada ainda. Carregue a "Programação de agendas" ou a planilha de itens dos agendamentos pelo botão <b>Carregar planilha</b> (o painel reconhece pelo cabeçalho).'
+    : `<b>${l.length}</b> senhas e <b>${itens}</b> itens com categoria` + (comPlus ? ` (${comPlus} senhas pela planilha de agendamentos)` : '')
+      + (datas.length ? ` · agendas de ${dataBR(datas[0])} a ${dataBR(datas.at(-1))}` : '')
+      + ` · <b>${FORN_PROG.size}</b> fornecedores aprendidos.`
+      + (PLUS_SEM_CAT.size ? ` <span class="txt-alerta">${PLUS_SEM_CAT.size} PLUs dos itens não estão no arquivo de PLUs: atualize o arquivo em Cadastro de produtos.</span>` : '')
       + `<br>NFs com divergência com categoria pela programação: <b>${conta('programacao')}</b> pelos itens da senha, `
       + `<b>${conta('pedido')}</b> pelo pedido, <b>${conta('aprendido')}</b> pelo que o fornecedor costuma entregar.`;
   $('avisoProg').textContent = BANCO.ok && BANCO.semProg ? 'O banco ainda não tem a tabela da programação: rode de novo o arquivo supabase/schema.sql no SQL Editor do Supabase para o time todo receber. Até lá, a programação vale só neste computador.' : '';
@@ -1947,9 +2035,11 @@ $('fMetrica').onclick = e => { const b = e.target.closest('button[data-metrica]'
   gravarTexto(CHAVES.metrica, METRICA); desenharMetrica(); novoCiclo(); desenharPainel(); desenharBase(); };
 
 // ----- Painel -----
-$('kpis').onclick = e => { const b = e.target.closest('[data-sit]'); if(!b) return;
+$('kpis').onclick = e => { const b = e.target.closest('[data-sit], [data-tipo-kpi]'); if(!b) return;
+  const tipo = b.dataset.tipoKpi, rotulo = b.querySelector('span')?.textContent;
+  if(tipo){ if(FILTRO.tipo === tipo){ $('fTipo').value = ''; lerFiltros(); redesenhar(); return; } irParaBase(null, null, rotulo, tipo); return; } // comerciais / tributárias
   if(FILTRO.sit === b.dataset.sit){ $('fSit').value = ''; lerFiltros(); redesenhar(); return; } // indicador já selecionado: clicar de novo tira o filtro
-  irParaBase(b.dataset.sit, null, b.querySelector('span')?.textContent); };
+  irParaBase(b.dataset.sit, null, rotulo); };
 $('avisoCat').onclick = e => { const b = e.target.closest('[data-sit]'); if(b) irParaBase(b.dataset.sit, null, 'categoria a conferir'); };
 $('tfForn').onchange = () => { $('fForn').value = $('tfForn').value; aplicarFiltros(); }; // filtros do quadro = filtros do topo
 $('tfCat').onchange = () => { $('fCat').value = $('tfCat').value; aplicarFiltros(); };
@@ -2034,6 +2124,7 @@ try{
 idbLer('produtos').then(p => { // volta o arquivo de produtos usado da última vez (o do banco, se houver, vale mais)
   const r = p?.resumo || (p?.lista && resumirProdutos(p.lista));
   if(r?.length && !PRODUTOS.total){ indexarProdutos(p.nome, r); PRODUTOS.colunas = p.colunas || ''; redesenhar(); } });
+idbLer('plus').then(p => { if(p?.lista?.length && !PLU_CAT.size){ usarPlus(p).then(redesenhar); } }); // PLU -> categoria guardado neste navegador
 idbLer('programacao').then(p => { // programação guardada neste navegador
   if(!p?.lista?.length) return; for(const x of p.lista) PROG.set(x.s, x); PLU_APRENDIDO = new Map(p.plu || []);
   PROG_ULT = p.url === CONFIG.SUPABASE.url ? (p.ult || '') : ''; indexarProgramacao(); redesenhar(); });
