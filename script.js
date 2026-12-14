@@ -164,6 +164,8 @@ const CONFIG = {
       'BÁSICO 3 – CAFÉ E CHÁ'
     ]
   },
+  // Começos de código de categoria que são o mesmo grupo (ex.: BAZ9 é do grupo BAZAR). Para incluir: 'ABREVIADO': 'NOME DO GRUPO'.
+  CATEGORIA_SINONIMOS: { BAZ: 'BAZAR' },
   // Se o texto de "DIVERGÊNCIA DOS PEDIDOS" casar com esta expressão (minúsculo, sem acento), a senha é tributária. O resto é comercial.
   REGEX_TRIBUTARIA: '\\b(tribut\\w*|aliquot\\w*|imposto\\w*|icms|ipi|pis|cofins|ncm|cfop|cst|fiscal)\\b',
   MAX_LINHAS_BASE: 300,         // linhas desenhadas de cada vez na Base detalhada (o botão "Mostrar mais" desenha mais)
@@ -718,8 +720,15 @@ function separarNome(n){ // tira este nome das uniões automáticas e das manuai
 // ----- Lista de categorias -----
 // Categorias do arquivo de PLUs: "Bazar2 (Faça você mesmo)" vira "Bazar2". A mesma categoria escrita de jeitos diferentes
 // ("BAZAR 2", "Bazar2") vira uma só, com a grafia mais comum no arquivo. Sem arquivo de PLUs, vale a lista CATEGORIAS do CONFIG.
-const limparCategoria = t => String(t ?? '').replace(/\s*\([^)]*\)/g, ' ').replace(/\s+[–—-]\s+.*$/, '').replace(/\s+/g, ' ').trim();
-const chaveCategoria = t => norm(limparCategoria(t)).replace(/\s+/g, ''); // chave para comparar categorias: "BAZAR 2 (X)" e "Bazar2" -> "bazar2"
+const limparCategoria = t => String(t ?? '').replace(/\s*\([^)]*\)/g, ' ').replace(/\s*\([^)]*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s+/g, ' ').trim(); // também tira "(DESCART" cortado no fim
+// Raiz da categoria: as letras do código (com os sinônimos do CONFIG: BAZ = BAZAR) e o número. Sem número, a primeira palavra.
+// "BAZ9(ACES/LIMP)" e "Bazar 9" -> bazar + 9; "Suplementação de Energia Diária" e "SUPLEMENTACAO" -> suplementacao; "IMPORTACAO ALIM" -> importacao.
+const SINONIMOS_CAT = new Map(Object.entries(CONFIG.CATEGORIA_SINONIMOS || {}).map(([a, b]) => [norm(a), norm(b).replace(/ /g, '')]));
+function raizCategoria(t){
+  const n = norm(limparCategoria(t)), m = n.match(/^([a-z]+) ?(\d+)\b/), letras = m ? m[1] : n.split(' ')[0];
+  return { letras: SINONIMOS_CAT.get(letras) || letras, num: m ? m[2] : '' };
+}
+const chaveCategoria = t => { const r = raizCategoria(t); return r.letras + r.num; }; // chave para comparar categorias: "BAZAR 2 (X)", "Bazar2" e "BAZ2" -> "bazar2"
 let CANON = new Map(), CATS = null; // chave -> nome padrão; lista { grupo: [categorias] } (refeita quando o arquivo muda)
 function mapearCategoria(t){ // texto do cadastro -> categoria da lista (pelo nome completo ou só pelo começo, ex.: "LIQUIDA 4"); senão, o próprio texto
   const n = norm(t); if(!n) return '';
@@ -733,7 +742,7 @@ function canonCategoria(t){ // nome padrão de uma categoria (o do arquivo de PL
   if(!t) return '';
   return PRODUTOS.total || PROG.size ? (CANON.get(chaveCategoria(t)) || limparCategoria(t)) : mapearCategoria(t);
 }
-const grupoDaCategoria = c => (limparCategoria(c).replace(/\s*\d.*$/, '').trim() || c).toUpperCase(); // "Bazar2" -> "BAZAR"
+const grupoDaCategoria = c => { const r = raizCategoria(c); return r.num ? r.letras.toUpperCase() : (limparCategoria(c) || String(c)).toUpperCase(); }; // "Bazar2" e "BAZ9" -> "BAZAR"
 function listaCategorias(){ // { grupo: [categorias] }, em ordem alfabética (Bazar2 antes de Bazar10)
   if(CATS) return CATS;
   if(!PRODUTOS.total && !PROG.size) return CATS = CONFIG.CATEGORIAS;
@@ -1082,7 +1091,7 @@ async function carregarResponsaveis(f){ // arquivo de responsáveis escolhido na
 }
 // Código da categoria: a primeira palavra, com o número junto ("BAS1 LTE,AC,TRI" -> "bas1", "BAZAR1 (DESCART" -> "bazar1", "Bazar 2" -> "bazar2").
 // O arquivo de responsáveis costuma trazer a descrição grudada e cortada; o código é o que bate com a categoria da NF.
-const codigoCategoria = t => { const n = norm(t), m = n.match(/^([a-z]+) ?(\d+)\b/); return m ? m[1] + m[2] : n.split(' ')[0]; };
+const codigoCategoria = t => chaveCategoria(t); // o código é a própria chave da categoria (ver raizCategoria)
 function responsavelDe(cat){ // pela categoria exata; depois pelo código; por fim por uma linha do grupo (ex.: "BAZAR" vale para Bazar2, Bazar10...)
   const L = RESPONSAVEIS.lista, k = chaveCategoria(cat), cod = codigoCategoria(cat), g = chaveCategoria(grupoDaCategoria(cat));
   return L.find(r => chaveCategoria(r.categoria) === k) || (cod && L.find(r => codigoCategoria(r.categoria) === cod))
