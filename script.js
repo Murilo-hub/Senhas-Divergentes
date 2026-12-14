@@ -238,8 +238,9 @@ const pct = x => Math.round(x * 100) + '%'; // 0.8 -> "80%"
 const codigo = v => { const t = String(v ?? '').trim().toUpperCase(); return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, '') : t; }; // compara códigos sem zeros à esquerda
 
 // ----- Datas e durações -----
-const dataBR = d => d ? d.toLocaleDateString('pt-BR') : '';
-const dataHoraBR = d => d ? d.toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'}) : ''; // "15/03/2026 14:30"
+const FMT_DATA = new Intl.DateTimeFormat('pt-BR'), FMT_DATA_HORA = new Intl.DateTimeFormat('pt-BR', {dateStyle:'short', timeStyle:'short'}); // prontos: criar a cada chamada é lento
+const dataBR = d => d ? FMT_DATA.format(d) : ''; // "15/03/2026"
+const dataHoraBR = d => d ? FMT_DATA_HORA.format(d) : ''; // "15/03/2026 14:30"
 const dataCampo = d => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''; // data -> "2026-03-15" (campo de data do HTML)
 const diaSoma = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); // meia-noite do dia d + n dias
 const hh = n => { // duração em horas -> "10:54" (horas:minutos); a partir de 24 h, com os dias na frente: "8d 18:00"
@@ -305,14 +306,14 @@ const HIST = new Map();    // histórico do banco de dados: id (senha|NF) -> reg
 let VISAO = 'base';        // o que o painel mostra: 'base' (base carregada) ou 'hist' (histórico completo)
 const SEM_CATEGORIA = '(sem categoria)';
 const NOME_TIPO = {com: 'Comercial', tri: 'Tributária', nd: 'Não informada'}; // nd: DIVERGÊNCIA DOS PEDIDOS vazia
-const todas = () => VISAO === 'hist' && BANCO.ok ? [...HIST.values()].filter(d => !d.cancelada) : DADOS; // senhas da visão escolhida (base ou histórico); canceladas ficam de fora
+const todas = () => VISAO === 'hist' && (BANCO.ok || BANCO.copia) ? [...HIST.values()].filter(d => !d.cancelada) : DADOS; // senhas da visão escolhida (base ou histórico); canceladas ficam de fora
 const todosRegistros = () => [...new Set([...DADOS, ...HIST.values()])]; // base carregada + histórico, sem repetir
 const acharRegistro = id => HIST.get(id) || DADOS.find(x => x.id === id); // NF pelo id (senha|NF), no histórico ou na base
 let CAT_SUJO = true; // categorias precisam ser recalculadas (arquivo de PLUs, regras ou escolhas do time mudaram)
 let LIMITE_BASE = CONFIG.MAX_LINHAS_BASE; // quantas linhas a Base detalhada desenha agora ("Mostrar mais" aumenta)
 // Ciclo de desenho: a lista filtrada e o prazo de cada NF são calculados uma vez por atualização da tela, e não a cada uso.
-let CICLO = { agora: new Date(), vis: null, prazos: new WeakMap() };
-function novoCiclo(){ CICLO = { agora: new Date(), vis: null, prazos: new WeakMap() }; } // começa uma nova atualização da tela
+let CICLO = { agora: new Date(), vis: null, prazos: new WeakMap(), uteis: new WeakMap() };
+function novoCiclo(){ CICLO = { agora: new Date(), vis: null, prazos: new WeakMap(), uteis: new WeakMap() }; } // começa uma nova atualização da tela
 const visiveis = () => CICLO.vis || (CICLO.vis = todas().filter(passaFiltro)); // senhas que o painel mostra: as da visão, com os filtros do topo
 const prazoC = d => { let p = CICLO.prazos.get(d); if(!p){ p = prazo(d, CICLO.agora); CICLO.prazos.set(d, p); } return p; }; // prazo da NF, calculado uma vez por ciclo
 
@@ -376,7 +377,11 @@ const inicioTempo = d => d.inicio || d.chamadoEm || null;
 // Tempo corrido até encerrar, em horas: pelos horários (início -> encerramento); sem eles, numa NF já encerrada,
 // usa o TEMPO DIV COM/TRIB que o próprio Continuum mediu. O tempo útil precisa dos horários (sem eles, fica fora).
 const horas = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? (d.resolucao - i) / 36e5 : d.encerrada && d.tempoDivContinuum ? d.tempoDivContinuum : null; };
-const horasUteis = d => { const i = inicioTempo(d); return i && d.resolucao && d.resolucao >= i ? minutosUteis(i, d.resolucao) / 60 : null; }; // só dentro do expediente
+const horasUteis = d => { // só dentro do expediente (guardado por NF a cada atualização da tela: é usado em vários gráficos)
+  if(CICLO.uteis.has(d)) return CICLO.uteis.get(d);
+  const i = inicioTempo(d), h = i && d.resolucao && d.resolucao >= i ? minutosUteis(i, d.resolucao) / 60 : null;
+  CICLO.uteis.set(d, h); return h;
+};
 let METRICA = lerTexto(CHAVES.metrica) === 'util' ? 'util' : 'corrido'; // "Tempo nas médias": corrido ou útil (lembrado neste computador)
 const tempoDe = d => METRICA === 'util' ? horasUteis(d) : horas(d); // tempo usado nas médias, conforme a escolha "Corrido / Útil"
 const NOME_METRICA = { corrido: 'tempo corrido', util: 'tempo útil (expediente)' };
@@ -648,9 +653,12 @@ async function definirDados(registros, origem, real = false){ // real: veio de u
    Além disso: uniões manuais (aba Categorias e FORNECEDOR_UNIR no CONFIG) e "separados" (nomes que não devem ser unidos).
    ===================================================================== */
 const PALAVRAS_EMPRESA = new Set(CONFIG.PALAVRAS_EMPRESA.map(norm));
+const CACHE_NUCLEO = new Map();
 function nucleo(f){ // nome do fornecedor sem código na frente e sem LTDA, S.A., COMERCIO, DISTRIBUIDORA...: "0123 - NESTLE BRASIL LTDA" -> "nestle"
-  const n = norm(f).replace(/^\d+\s+/, ''), t = n.split(' ').filter(p => p.length > 1 && !PALAVRAS_EMPRESA.has(p) && !/^\d+$/.test(p)); // letras soltas (S A, S/A) também saem
-  return t.join(' ') || n;
+  const s = String(f ?? ''); let k = CACHE_NUCLEO.get(s);
+  if(k === undefined){ const n = norm(s).replace(/^\d+\s+/, ''), t = n.split(' ').filter(p => p.length > 1 && !PALAVRAS_EMPRESA.has(p) && !/^\d+$/.test(p)); // letras soltas (S A, S/A) também saem
+    k = t.join(' ') || n; CACHE_NUCLEO.set(s, k); }
+  return k;
 }
 let UNIOES = lerSalvo(CHAVES.fornecedores); // { manuais: [[nome1, nome2]], separados: [nome] }
 if(!Array.isArray(UNIOES?.manuais)) UNIOES = { manuais: [], separados: [] };
@@ -728,7 +736,12 @@ function raizCategoria(t){
   const n = norm(limparCategoria(t)), m = n.match(/^([a-z]+) ?(\d+)\b/), letras = m ? m[1] : n.split(' ')[0];
   return { letras: SINONIMOS_CAT.get(letras) || letras, num: m ? m[2] : '' };
 }
-const chaveCategoria = t => { const r = raizCategoria(t); return r.letras + r.num; }; // chave para comparar categorias: "BAZAR 2 (X)", "Bazar2" e "BAZ2" -> "bazar2"
+const CACHE_CHAVE_CAT = new Map();
+const chaveCategoria = t => { // chave para comparar categorias: "BAZAR 2 (X)", "Bazar2" e "BAZ2" -> "bazar2" (guardada: os textos se repetem muito)
+  const s = String(t ?? ''); let k = CACHE_CHAVE_CAT.get(s);
+  if(k === undefined){ const r = raizCategoria(s); k = r.letras + r.num; CACHE_CHAVE_CAT.set(s, k); }
+  return k;
+};
 let CANON = new Map(), CATS = null; // chave -> nome padrão; lista { grupo: [categorias] } (refeita quando o arquivo muda)
 function mapearCategoria(t){ // texto do cadastro -> categoria da lista (pelo nome completo ou só pelo começo, ex.: "LIQUIDA 4"); senão, o próprio texto
   const n = norm(t); if(!n) return '';
@@ -744,6 +757,7 @@ function canonCategoria(t){ // nome padrão de uma categoria (o do arquivo de PL
 }
 const grupoDaCategoria = c => { const r = raizCategoria(c); return r.num ? r.letras.toUpperCase() : (limparCategoria(c) || String(c)).toUpperCase(); }; // "Bazar2" e "BAZ9" -> "BAZAR"
 function listaCategorias(){ // { grupo: [categorias] }, em ordem alfabética (Bazar2 antes de Bazar10)
+  garantirProg();
   if(CATS) return CATS;
   if(!PRODUTOS.total && !PROG.size) return CATS = CONFIG.CATEGORIAS;
   const por = new Map(), ord = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
@@ -889,7 +903,7 @@ const COLUNAS_PROG = {
   pedido: ['pedido'], plu: ['cod produto', 'codigo produto', 'codigo do produto', 'plu', 'cod plu'], categoria: ['categoria'],
   statusItem: ['status item'], statusSenha: ['status senha']
 };
-let PROG = new Map(), PROG_ULT = '';           // senha -> { s, d, cd, f, p: [pedidos], c: { categoria: itens }, n }; hora do servidor da última atualização recebida
+let PROG = new Map(), PROG_ULT = '', PROG_CUR = null;           // senha -> { s, d, cd, f, p: [pedidos], c: { categoria: itens }, n }; hora do servidor da última atualização recebida
 let PLU_APRENDIDO = new Map();                // código do produto -> categoria (aprendido das programações)
 let PED_CATS = new Map(), FORN_PROG = new Map(); // pedido -> categorias; fornecedor -> categorias (índices refeitos a cada mudança)
 // PLU -> categoria do arquivo de produtos (aba Categorias). Fica no banco (configuração "plus") e é o que dá a categoria
@@ -897,7 +911,7 @@ let PED_CATS = new Map(), FORN_PROG = new Map(); // pedido -> categorias; fornec
 let PLU_CAT = new Map(), PLU_INFO = { nome: '', carregado: '' };
 let CATS_SENHA = new Map(), PLUS_SEM_CAT = new Set(); // senha -> { categoria: itens }; PLUs dos itens que não estão no arquivo de PLUs
 const catDoPlu = plu => PLU_CAT.get(plu) || PLU_APRENDIDO.get(plu) || '';
-const catsDe = p => CATS_SENHA.get(p.s) || p.c || {}; // categorias dos itens de uma senha
+const catsDe = p => { garantirProg(); return CATS_SENHA.get(p.s) || p.c || {}; }; // categorias dos itens de uma senha
 function catsDaSenha(p){ // programação: as categorias que vieram nela; agendamentos: a categoria de cada PLU
   if(p.c && Object.keys(p.c).length) return p.c;
   const c = {}; for(const plu of p.plus || []){ const cat = catDoPlu(plu); if(cat) c[cat] = (c[cat] || 0) + 1; else PLUS_SEM_CAT.add(plu); }
@@ -944,7 +958,10 @@ function lerProgramacao(rows){ // linhas da planilha -> resumo por senha (cada p
   return { lista, itens, cancelados, foraCD, semCat };
 }
 const somaCats = (m, c, peso = 1) => { for(const [k, n] of Object.entries(c)){ const cat = canonCategoria(k) || k; m.set(cat, (m.get(cat) || 0) + n * peso); } return m; }; // soma { categoria: itens } num Map (com o nome padrão da categoria)
-function indexarProgramacao(){ // refaz as categorias de cada senha e os índices por pedido e por fornecedor; inclui as categorias na lista
+let PROG_SUJO = false; // a programação ou os PLUs mudaram: os índices são refeitos na próxima vez que forem usados
+function indexarProgramacao(){ PROG_SUJO = true; CACHE_FORN.clear(); CAT_SUJO = true; } // marca para refazer (ver garantirProg)
+function garantirProg(){ if(PROG_SUJO){ PROG_SUJO = false; refazerIndicesProg(); } }
+function refazerIndicesProg(){ // refaz as categorias de cada senha e os índices por pedido e por fornecedor; inclui as categorias na lista
   PED_CATS = new Map(); FORN_PROG = new Map(); CATS_SENHA = new Map(); PLUS_SEM_CAT = new Set();
   for(const p of PROG.values()){
     const c = catsDaSenha(p); CATS_SENHA.set(p.s, c); if(!Object.keys(c).length) continue;
@@ -959,7 +976,7 @@ function somarCategoriasProg(){ // categorias que só aparecem na programação 
 }
 const divisaoTxt = m => [...m].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${Math.round(n)} ${c}`).join(' · '); // "2 MERC4 · 1 BAZAR2"
 function categoriaPelaProgramacao(d){ // 1) itens da própria senha; 2) itens do mesmo pedido
-  const ps = PROG.get(String(d.senha || '').trim());
+  garantirProg(); const ps = PROG.get(String(d.senha || '').trim());
   if(ps){ const m = somaCats(new Map(), catsDe(ps)), x = distribuicao(m);
     if(x) return { cat: x.cat, origem: 'programacao', conf: x.share, det: `${x.top} de ${x.total} itens da senha são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') }; }
   const peds = [...new Set((String(d.pedidos || '').match(/\d{5,}/g) || []).map(x => x.replace(/^0+/, '')))], m = new Map();
@@ -968,11 +985,11 @@ function categoriaPelaProgramacao(d){ // 1) itens da própria senha; 2) itens do
   return x ? { cat: x.cat, origem: 'pedido', conf: x.share * .95, det: `${x.top} de ${x.total} itens do pedido ${peds.join(', ')} são desta categoria` + (x.share < 1 ? ` (${divisaoTxt(m)})` : '') } : null;
 }
 function categoriaAprendida(d){ // o que o fornecedor costuma entregar, pelas programações carregadas
-  const e = FORN_PROG.get(nucleo(d.fornecedor)) || FORN_PROG.get(nucleo(nomeForn(d))); if(!e) return null;
+  garantirProg(); const e = FORN_PROG.get(nucleo(d.fornecedor)) || FORN_PROG.get(nucleo(nomeForn(d))); if(!e) return null;
   const x = distribuicao(e.cats); if(!x || x.total < 3) return null;
   return { cat: x.cat, origem: 'aprendido', conf: Math.min(.95, x.share), det: `${x.top} de ${x.total} itens que ${e.nome} entregou em ${e.senhas} ${e.senhas === 1 ? 'senha' : 'senhas'} das programações` + (x.share < 1 ? ` (${divisaoTxt(e.cats)})` : '') };
 }
-async function salvarProgLocal(){ await idbGravar('programacao', { url: CONFIG.SUPABASE.url, ult: PROG_ULT, lista: [...PROG.values()], plu: [...PLU_APRENDIDO] }); } // guarda a programação neste navegador
+async function salvarProgLocal(){ await idbGravar('programacao', { url: CONFIG.SUPABASE.url, ult: PROG_ULT, cur: BANCO.cur.programacao || PROG_CUR, lista: [...PROG.values()], plu: [...PLU_APRENDIDO] }); } // guarda a programação neste navegador
 async function carregarProgramacao(rows, nome){ // planilha da programação escolhida em "Carregar planilha"
   const r = lerProgramacao(rows);
   if(!r.lista.length){ $('aviso').textContent = `Programação ${nome}: nenhuma senha dos CDs ${nomesCDs()} com item e categoria` + (r.cancelados ? ` (${r.cancelados} itens cancelados ignorados)` : '') + '.'; return; }
@@ -1031,9 +1048,11 @@ async function enviarProgramacao(lista){ // grava os resumos no banco (em lotes)
   try{ for(let i = 0; i < lista.length; i += 500) await gravarNoBanco('programacao', 'senha', lista.slice(i, i + 500).map(p => ({ senha: p.s, dados: p }))); }
   catch(e){ if(tabelaFaltando(e)){ BANCO.semProg = true; desenharProgramacao(); } else falhaBanco(e, true); }
 }
-async function buscarProgramacao(){ // traz do banco os resumos novos (os colegas também carregam programações)
+async function buscarProgramacao(pronta){ // traz do banco os resumos novos (os colegas também carregam programações)
   if(BANCO.semProg) return 0;
-  try{ const l = await baixarTudo('programacao', 'senha,dados,alterado', 'senha', filtroDesde(PROG_ULT));
+  try{ let l = pronta;
+    if(!l) l = BANCO.cur.programacao ? await baixarNovidades('programacao', 'senha,dados,alterado', 'senha') : await baixarTudo('programacao', 'senha,dados,alterado', 'senha', filtroDesde(PROG_ULT));
+    if(!BANCO.cur.programacao) guardarCursor('programacao', 'senha', l.length ? l : (PROG_ULT ? [{ alterado: PROG_ULT, senha: '' }] : []));
     let mudou = 0;
     for(const x of l){ if(x.dados?.c || x.dados?.plus){ PROG.set(x.senha, x.dados); mudou++; } if(x.alterado > PROG_ULT) PROG_ULT = x.alterado; }
     if(mudou){ indexarProgramacao(); salvarProgLocal(); }
@@ -1155,7 +1174,8 @@ function limparFiltro(id){ // tira um filtro (ou todos, menos o CD)
 
 // ----- Estado e formato dos registros -----
 const BANCO = { ok: false, erro: '', sessao: null, timer: null, sincronizado: null, conectando: false, enviando: false, deNovo: false,
-  ult: { registros: '', regras: '', produtos: '', configuracoes: '' } }; // ult: hora (do servidor) da alteração mais recente já recebida de cada tabela
+  ult: { registros: '', regras: '', produtos: '', configuracoes: '' }, // ult: hora (do servidor) da alteração mais recente já recebida de cada tabela
+  cur: {} }; // cur: { tabela: { t: hora, k: chave } } da última linha recebida, para buscar só o que veio depois (sem baixar de novo)
 const PENDENTES = new Set(), REGRAS_PENDENTES = new Set(); // senhas e regras alteradas aqui que ainda não foram gravadas no banco
 const CAMPOS_ARQUIVO = ['senha','nf','cd','status','statusPlanilha','statusArquivo','cancelada','fornecedor','cnpj','categoriaArquivo','tipoArquivo','tipoPorColuna','agenda','inicio','resolucaoArquivo','descricao',
   'chegada','liberacao','tempoDivContinuum','tipoRecusa','setorRecusa','motivoRecusa','detalheRecusa','pedidos'];
@@ -1166,8 +1186,8 @@ function paraJson(d){ const o = { id: d.id, alterado: d.alterado };
   for(const k of [...CAMPOS_ARQUIVO, ...CAMPOS_MANUAIS, 'primeiraVez', 'ultimaVez']) if(d[k] != null && d[k] !== '') o[k] = d[k] instanceof Date ? d[k].toISOString() : d[k];
   return o; }
 // Objeto do banco -> NF
-function deJson(o){ const d = { ...o }; for(const k of CAMPOS_DATA) d[k] = d[k] ? new Date(d[k]) : null;
-  d.tipoArquivo = d.tipoArquivo || 'nd'; return aplicar(d); }
+function deJson(o, emLote){ const d = { ...o }; for(const k of CAMPOS_DATA) d[k] = d[k] ? new Date(d[k]) : null; // emLote: o recálculo geral vem depois
+  d.tipoArquivo = d.tipoArquivo || 'nd'; return emLote ? d : aplicar(d); }
 const marcar = d => { d.alterado = new Date().toISOString(); PENDENTES.add(d.id); }; // marca a senha como alterada (vai para o banco)
 
 function alterou(d){ // depois de uma escolha na tela: recalcula, guarda no banco e redesenha o painel
@@ -1237,11 +1257,37 @@ async function garantirSessao(){ // renova o acesso ao banco quando está para v
 }
 const gravarNoBanco = (tabela, conflito, linhas) => // insere ou atualiza linhas (a coluna "conflito" identifica a linha)
   sb(`/rest/v1/${tabela}?on_conflict=${conflito}`, { metodo: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', corpo: linhas });
-async function baixarTudo(tabela, campos, ordem, filtro = ''){ // lê a tabela (ou só o que o filtro pede), de 1000 em 1000 linhas
-  const tudo = [];
-  for(let ini = 0; ; ini += 1000){ const l = await sb(`/rest/v1/${tabela}?select=${campos}&order=${ordem}&limit=1000&offset=${ini}${filtro}`); tudo.push(...l); if(l.length < 1000) return tudo; }
+async function baixarTudo(tabela, campos, ordem, filtro = ''){ // lê a tabela (ou só o que o filtro pede), de 1000 em 1000 linhas, 4 páginas de cada vez
+  const pag = ini => sb(`/rest/v1/${tabela}?select=${campos}&order=${ordem}&limit=1000&offset=${ini}${filtro}`);
+  const tudo = await pag(0); if(tudo.length < 1000) return tudo;
+  for(let ini = 1000; ; ini += 4000){
+    const ls = await Promise.all([0, 1000, 2000, 3000].map(o => pag(ini + o)));
+    for(const l of ls) tudo.push(...l);
+    if(ls.some(l => l.length < 1000)) return tudo;
+  }
 }
-function deLinha(l){ const d = deJson({ ...l.dados, id: l.id }); d.alteradoPor = l.alterado_por || ''; d.alteradoEm = l.alterado ? new Date(l.alterado) : null; return d; } // linha da tabela registros -> NF (com quem alterou e quando)
+// Novidades de uma tabela: só as linhas depois da última recebida (pela hora e, no empate, pela chave), em ordem, de 1000 em 1000.
+// Antes era "os últimos 30 s de novo", o que baixava as mesmas linhas a cada 15 s e podia travar depois de uma carga grande.
+const valorFiltro = v => encodeURIComponent('"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
+function filtroCursor(tabela, chave){
+  const c = BANCO.cur[tabela]; if(!c) return desde(tabela); // primeira vez: pela hora, com folga
+  return `&or=(alterado.gt.${valorFiltro(c.t)},and(alterado.eq.${valorFiltro(c.t)},${chave}.gt.${valorFiltro(c.k)}))`;
+}
+function guardarCursor(tabela, chave, linhas, emOrdem){ // a linha mais recente vira o ponto de partida da próxima busca
+  // emOrdem: as linhas vieram ordenadas pelo banco (hora, chave) e a última marca o ponto exato. Fora de ordem, guarda só a hora:
+  // a próxima busca relê as linhas daquele mesmo instante (o banco pode ordenar textos diferente do navegador).
+  const c = BANCO.cur[tabela], u = linhas[linhas.length - 1];
+  if(emOrdem){ if(u?.alterado) BANCO.cur[tabela] = { t: u.alterado, k: String(u[chave]) }; }
+  else { let t = ''; for(const l of linhas) if(l.alterado > t) t = l.alterado;
+    if(t && (!c || t > c.t)) BANCO.cur[tabela] = { t, k: '' }; }
+  anotar(tabela, linhas);
+}
+async function baixarNovidades(tabela, campos, chave){
+  const tudo = [];
+  for(;;){ const l = await sb(`/rest/v1/${tabela}?select=${campos}&order=alterado.asc,${chave}.asc&limit=1000${filtroCursor(tabela, chave)}`);
+    tudo.push(...l); guardarCursor(tabela, chave, l, true); if(l.length < 1000) return tudo; }
+}
+function deLinha(l, emLote){ const d = deJson({ ...l.dados, id: l.id }, emLote); d.alteradoPor = l.alterado_por || ''; d.alteradoEm = l.alterado ? new Date(l.alterado) : null; return d; } // linha da tabela registros -> NF (com quem alterou e quando)
 function anotar(tabela, linhas){ for(const l of linhas) if(l.alterado && l.alterado > BANCO.ult[tabela]) BANCO.ult[tabela] = l.alterado; } // guarda a hora da alteração mais recente recebida de cada tabela
 const filtroDesde = iso => iso ? '&alterado=gt.' + encodeURIComponent(new Date(Date.parse(iso) - 30000).toISOString()) : ''; // só o que mudou depois de iso (30 s de folga)
 const desde = tabela => filtroDesde(BANCO.ult[tabela]); // filtro "só o que mudou" de uma tabela
@@ -1251,7 +1297,7 @@ const desde = tabela => filtroDesde(BANCO.ult[tabela]); // filtro "só o que mud
 // Assim o painel abre rápido e gasta pouco do plano gratuito do Supabase, mesmo com muitas pessoas e anos de histórico.
 let esperaCache = null;
 function salvarCache(){ clearTimeout(esperaCache); esperaCache = setTimeout(() => { if(!BANCO.ok || !BANCO.ult.registros) return; // sem a hora do servidor, a cópia não serve
-  idbGravar('cacheHist', { url: CONFIG.SUPABASE.url, ult: BANCO.ult.registros,
+  idbGravar('cacheHist', { url: CONFIG.SUPABASE.url, ult: BANCO.ult.registros, cur: BANCO.cur.registros || null,
     regs: [...HIST.values()].map(d => ({ ...paraJson(d), _por: d.alteradoPor || '', _em: d.alteradoEm ? d.alteradoEm.toISOString() : '' })) }); }, 3000); }
 
 // ----- Entrar, sair e abrir -----
@@ -1269,34 +1315,43 @@ async function sairBanco(){ // botão "Sair" do banco
   try{ if(BANCO.sessao) await sb('/auth/v1/logout', { metodo: 'POST' }); } catch(e){}
   guardarSessao(null); clearInterval(BANCO.timer); BANCO.ok = false; BANCO.erro = ''; HIST.clear(); PENDENTES.clear(); REGRAS_PENDENTES.clear();
   clearTimeout(esperaCache); await idbGravar('cacheHist', null); // ao sair, a cópia do histórico é apagada deste computador
-  BANCO.ult = { registros: '', regras: '', produtos: '', configuracoes: '' }; VISAO = 'base'; redesenhar();
+  BANCO.ult = { registros: '', regras: '', produtos: '', configuracoes: '' }; BANCO.cur = {}; BANCO.copia = false; VISAO = 'base'; redesenhar();
 }
 async function abrirBancoSupabase(){ // depois do login (ou com o login guardado): baixa tudo e passa a usar o banco
-  BANCO.conectando = true; desenharBanco('', true);
+  BANCO.conectando = true; BANCO.cur = {};
   try{
     const cache = await idbLer('cacheHist'), temCache = cache?.url === CONFIG.SUPABASE.url && cache.ult && Array.isArray(cache.regs);
-    const filtro = temCache ? filtroDesde(cache.ult) : ''; // com cópia: só o que mudou
-    const [linhas, regras, prod] = await Promise.all([baixarTudo('registros', 'id,dados,alterado,alterado_por', 'id', filtro),
-      baixarTudo('regras', 'forn_chave,dados,alterado', 'forn_chave'), sb('/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1')]);
     HIST.clear(); BANCO.ult = { registros: temCache ? cache.ult : '', regras: '', produtos: '', configuracoes: '' };
-    if(temCache) juntarDoArquivo(cache.regs.map(o => { const d = deJson(o); d.alteradoPor = o._por || ''; d.alteradoEm = o._em ? new Date(o._em) : null; return d; }));
-    juntarDoArquivo(linhas.map(deLinha)); anotar('registros', linhas);
-    if(juntarRegras(regras.map(r => r.dados))) CACHE_FORN.clear(); anotar('regras', regras);
+    if(temCache){ // mostra na hora a cópia guardada neste computador; as novidades do banco chegam em seguida
+      juntarDoArquivo(cache.regs.map(o => { const d = deJson(o, true); d.alteradoPor = o._por || ''; d.alteradoEm = o._em ? new Date(o._em) : null; return d; }));
+      BANCO.copia = true; VISAO = 'hist'; CAT_SUJO = true; redesenhar(); }
+    desenharBanco('', true);
+    const filtro = temCache ? filtroDesde(cache.ult) : ''; // com cópia: só o que mudou
+    if(temCache && cache.cur?.t) BANCO.cur.registros = cache.cur; // com o ponto exato da última leitura, só vem o que é novo de verdade
+    if(PROG_CUR?.t && PROG_ULT) BANCO.cur.programacao = PROG_CUR;
+    const semTabela = (p, marca) => p.catch(e => { if(tabelaFaltando(e)){ BANCO[marca] = true; return null; } throw e; });
+    const [linhas, regras, prod, configs, progLinhas] = await Promise.all([ // tudo ao mesmo tempo (antes era um depois do outro)
+      BANCO.cur.registros ? baixarNovidades('registros', 'id,dados,alterado,alterado_por', 'id') : baixarTudo('registros', 'id,dados,alterado,alterado_por', 'id', filtro),
+      baixarTudo('regras', 'forn_chave,dados,alterado', 'forn_chave'), sb('/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1'),
+      semTabela(sb('/rest/v1/configuracoes?select=chave,valor,alterado'), 'semConfig'),
+      semTabela(BANCO.cur.programacao ? baixarNovidades('programacao', 'senha,dados,alterado', 'senha') : baixarTudo('programacao', 'senha,dados,alterado', 'senha', filtroDesde(PROG_ULT)), 'semProg')]);
+    juntarDoArquivo(linhas.map(l => deLinha(l, true))); guardarCursor('registros', 'id', linhas);
+    if(juntarRegras(regras.map(r => r.dados))) CACHE_FORN.clear(); guardarCursor('regras', 'forn_chave', regras);
     if(prod[0]){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); }
     else if(PRODUTOS.total) await enviarProdutos(); // arquivo de produtos que só estava neste navegador vai para o banco
-    if(!(await buscarConfiguracoes(true)) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
+    if(!(configs ? await buscarConfiguracoes(true, configs) : 0) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
       if(RESPONSAVEIS.lista.length) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
       if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); }
     if(!BANCO.semConfig && !BANCO.temAdm && (ADM_EMAILS.adm || ADM_EMAILS.admTributaria)) await enviarConfiguracao('adm', ADM_EMAILS); // e-mails da ADM que só estavam neste navegador
     if(!BANCO.semConfig && !BANCO.temPlus && PLU_CAT.size) await enviarConfiguracao('plus', { ...PLU_INFO, lista: [...PLU_CAT] }); // PLUs que só estavam neste navegador
-    const progAntes = PROG_ULT; await buscarProgramacao(); // resumos das programações que o time já carregou
+    const progAntes = PROG_ULT; if(progLinhas) await buscarProgramacao(progLinhas); // resumos das programações que o time já carregou
     if(!BANCO.semProg && PROG.size && !progAntes && !PROG_ULT) await enviarProgramacao([...PROG.values()]); // programação que só estava neste navegador
-    BANCO.ok = true; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
+    BANCO.ok = true; BANCO.copia = false; BANCO.erro = ''; BANCO.conectando = false; VISAO = 'hist';
     if(BASE_REAL) juntarBase(DADOS, DADOS.outras); // a base que já estava aberta entra no histórico
     CAT_SUJO = true; // fornecedores unificados e categorias consideram o histórico do banco
     for(const r of REGRAS) if(!regras.some(x => x.forn_chave === norm(r.forn))) REGRAS_PENDENTES.add(norm(r.forn)); // regras criadas antes do banco
     redesenhar(); await enviarPendentes(); vigiarBanco(); salvarCache();
-  } catch(e){ BANCO.conectando = false; falhaBanco(e); }
+  } catch(e){ BANCO.conectando = false; BANCO.copia = false; falhaBanco(e); }
 }
 
 // ----- Gravar -----
@@ -1341,26 +1396,29 @@ async function buscarNovidades(){ // traz o que os colegas gravaram desde a últ
   if(!BANCO.ok) return;
   try{
     if(PENDENTES.size || REGRAS_PENDENTES.size) await enviarPendentes();
+    const depoisDe = BANCO.ult.produtos ? '&alterado=gt.' + encodeURIComponent(BANCO.ult.produtos) : ''; // produtos é uma linha só
     const [linhas, regras, prod] = await Promise.all([
-      sb(`/rest/v1/registros?select=id,dados,alterado,alterado_por&order=alterado.asc&limit=1000${desde('registros')}`),
-      sb(`/rest/v1/regras?select=forn_chave,dados,alterado&order=alterado.asc${desde('regras')}`),
-      sb(`/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1${desde('produtos')}`)]);
-    let mudou = juntarDoArquivo(linhas.map(deLinha)) + juntarRegras(regras.map(r => r.dados)); anotar('registros', linhas); anotar('regras', regras);
+      baixarNovidades('registros', 'id,dados,alterado,alterado_por', 'id'),
+      baixarNovidades('regras', 'forn_chave,dados,alterado', 'forn_chave'),
+      sb(`/rest/v1/produtos?select=nome,colunas,resumo,alterado&id=eq.1${depoisDe}`)]);
+    let mudou = juntarDoArquivo(linhas.map(l => deLinha(l))) + juntarRegras(regras.map(r => r.dados));
     if(prod[0] && prod[0].alterado > BANCO.ult.produtos){ usarProdutosDoBanco(prod[0]); anotar('produtos', prod); mudou++; }
     mudou += await buscarConfiguracoes(false) + await buscarProgramacao();
     if(mudou){ CACHE_FORN.clear(); CAT_SUJO = true; redesenharSemAtrapalhar(); salvarCache(); }
     BANCO.sincronizado = new Date(); if(BANCO.erro){ BANCO.erro = ''; } desenharBanco();
   } catch(e){ falhaBanco(e, true); }
 }
-async function buscarConfiguracoes(tudo){ // traz as configurações do time; sem a tabela, só avisa (não derruba o banco)
+async function buscarConfiguracoes(tudo, pronta){ // traz as configurações do time (tudo, ou só as novas); sem a tabela, só avisa (não derruba o banco)
   if(BANCO.semConfig && !tudo) return 0;
-  try{ const l = await sb(`/rest/v1/configuracoes?select=chave,valor,alterado${tudo ? '' : desde('configuracoes')}`); let mudou = 0;
-    for(const c of l){ if(!tudo && c.alterado <= BANCO.ult.configuracoes) continue;
+  try{ const l = pronta || (tudo ? await sb('/rest/v1/configuracoes?select=chave,valor,alterado') : await baixarNovidades('configuracoes', 'chave,valor,alterado', 'chave'));
+    if(tudo) guardarCursor('configuracoes', 'chave', l);
+    let mudou = 0;
+    for(const c of l){
       if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; }
       if(c.chave === 'adm' && c.valor && typeof c.valor === 'object'){ BANCO.temAdm = true; ADM_EMAILS = c.valor; idbGravar('adm', c.valor); mudou++; }
       if(c.chave === 'plus' && Array.isArray(c.valor?.lista)){ BANCO.temPlus = true; await usarPlus(c.valor); mudou++; }
       if(c.chave === 'fornecedores' && Array.isArray(c.valor?.manuais)){ UNIOES = c.valor; gravarSalvo(UNIOES, CHAVES.fornecedores); CAT_SUJO = true; mudou++; } }
-    anotar('configuracoes', l); BANCO.semConfig = false; return mudou; }
+    BANCO.semConfig = false; return mudou; }
   catch(e){ if(tabelaFaltando(e)){ BANCO.semConfig = true; return 0; } throw e; }
 }
 // Arquivo de produtos que veio do banco
@@ -1433,7 +1491,8 @@ function desenharBanco(msg = BANCO.erro, forcar){ // indicador pequeno no topo; 
       + `<br><span class="vazio">${pend ? pend + ' alteração(ões) aguardando envio' : BANCO.sincronizado ? 'Sincronizado às ' + BANCO.sincronizado.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span></p>`
       + '<div class="pop-acoes">' + btn('bBackup', 'Exportar backup') + btn('bImportar', 'Importar arquivo…')
       + '<input type="file" id="arqImportar" accept=".json" class="hidden">' + btn('bSair', 'Sair', 'link') + '</div>';
-  } else if(BANCO.conectando){ estado = 'espera'; rotulo = 'Conectando…'; corpo = '<p>Baixando o histórico do banco…</p>'; }
+  } else if(BANCO.conectando){ estado = 'espera'; rotulo = BANCO.copia ? 'Atualizando…' : 'Conectando…';
+    corpo = BANCO.copia ? '<p>Mostrando a cópia guardada neste computador enquanto busca as novidades do banco…</p>' : '<p>Baixando o histórico do banco…</p>'; }
   else { estado = 'espera'; rotulo = 'Entrar no banco';
     corpo = '<p>Entre com o seu usuário para ver o histórico do time e gravar suas alterações.</p>'
       + `<form class="form-login" id="formLogin"><input type="email" id="loginEmail" placeholder="E-mail" autocomplete="username" required value="${esc(BANCO.ultimoEmail || CONFIG.SUPABASE.emailPadrao || '')}">`
@@ -1917,6 +1976,7 @@ function desenharUnioes(){ // quadro de fornecedores unificados (aba Categorias)
   $('separadosForn').innerHTML = sep.length ? 'Não unidos automaticamente: ' + sep.map(n => `<span class="chip-forn">${esc(n)} <button type="button" class="link" data-reunir="${esc(n)}">voltar a unir</button></span>`).join('') : '';
 }
 function desenharProgramacao(){ // quadro da programação de agendas (aba Categorias)
+  garantirProg();
   const l = [...PROG.values()], datas = l.map(p => p.d && new Date(p.d)).filter(Boolean).sort((a, b) => a - b), todasNFs = todosRegistros();
   const conta = o => todasNFs.filter(d => d.categoriaOrigem === o && !d.cancelada).length;
   const itens = l.reduce((a, p) => a + Object.values(catsDe(p)).reduce((x, y) => x + y, 0), 0), comPlus = l.filter(p => p.plus?.length).length;
@@ -2157,7 +2217,7 @@ idbLer('produtos').then(p => { // volta o arquivo de produtos usado da última v
 idbLer('plus').then(p => { if(p?.lista?.length && !PLU_CAT.size){ usarPlus(p).then(redesenhar); } }); // PLU -> categoria guardado neste navegador
 idbLer('programacao').then(p => { // programação guardada neste navegador
   if(!p?.lista?.length) return; for(const x of p.lista) PROG.set(x.s, x); PLU_APRENDIDO = new Map(p.plu || []);
-  PROG_ULT = p.url === CONFIG.SUPABASE.url ? (p.ult || '') : ''; indexarProgramacao(); redesenhar(); });
+  const meu = p.url === CONFIG.SUPABASE.url; PROG_ULT = meu ? (p.ult || '') : ''; PROG_CUR = meu ? p.cur || null : null; indexarProgramacao(); redesenhar(); });
 idbLer('adm').then(a => { if(a && !ADM_EMAILS.adm && !ADM_EMAILS.admTributaria){ ADM_EMAILS = a; desenharResponsaveis(); } }); // e-mails da ADM guardados neste navegador
 $('formAdm').onsubmit = e => { e.preventDefault(); salvarAdm(); };
 idbLer('responsaveis').then(r => { if(r?.lista?.length && !RESPONSAVEIS.lista.length){ RESPONSAVEIS = r; desenharResponsaveis(); } }); // responsáveis guardados neste navegador
