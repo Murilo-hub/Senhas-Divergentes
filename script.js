@@ -44,8 +44,8 @@ const CONFIG = {
   // a ADM Tributária, quando a divergência é tributária. Vários endereços: separe com ponto e vírgula.
   EMAIL: {
     outlookWeb: 'https://outlook.office.com/mail/deeplink/compose',
-    adm: '',                    // ex.: 'adm.recebimento@assai.com.br'
-    admTributaria: ''           // ex.: 'adm.tributario@assai.com.br'
+    adm: '',                    // deixe vazio: os e-mails da ADM ficam no banco (aba Categorias > Responsáveis), não no código
+    admTributaria: ''           // (se preencher aqui, vale só quando o banco não tiver nenhum)
   },
   TOP_N: 10,                    // quantos itens mostrar em cada ranking
   DISPERSAO_MIN_DIV: 2,         // no gráfico quantidade × tempo, só fornecedores com pelo menos tantas divergências (1 vira poluição visual)
@@ -164,6 +164,8 @@ const CONFIG = {
       'BÁSICO 3 – CAFÉ E CHÁ'
     ]
   },
+  // Começos de código de categoria que são o mesmo grupo (ex.: BAZ9 é do grupo BAZAR). Para incluir: 'ABREVIADO': 'NOME DO GRUPO'.
+  CATEGORIA_SINONIMOS: { BAZ: 'BAZAR' },
   // Se o texto de "DIVERGÊNCIA DOS PEDIDOS" casar com esta expressão (minúsculo, sem acento), a senha é tributária. O resto é comercial.
   REGEX_TRIBUTARIA: '\\b(tribut\\w*|aliquot\\w*|imposto\\w*|icms|ipi|pis|cofins|ncm|cfop|cst|fiscal)\\b',
   MAX_LINHAS_BASE: 300,         // linhas desenhadas de cada vez na Base detalhada (o botão "Mostrar mais" desenha mais)
@@ -718,8 +720,15 @@ function separarNome(n){ // tira este nome das uniões automáticas e das manuai
 // ----- Lista de categorias -----
 // Categorias do arquivo de PLUs: "Bazar2 (Faça você mesmo)" vira "Bazar2". A mesma categoria escrita de jeitos diferentes
 // ("BAZAR 2", "Bazar2") vira uma só, com a grafia mais comum no arquivo. Sem arquivo de PLUs, vale a lista CATEGORIAS do CONFIG.
-const limparCategoria = t => String(t ?? '').replace(/\s*\([^)]*\)/g, ' ').replace(/\s+[–—-]\s+.*$/, '').replace(/\s+/g, ' ').trim();
-const chaveCategoria = t => norm(limparCategoria(t)).replace(/\s+/g, ''); // chave para comparar categorias: "BAZAR 2 (X)" e "Bazar2" -> "bazar2"
+const limparCategoria = t => String(t ?? '').replace(/\s*\([^)]*\)/g, ' ').replace(/\s*\([^)]*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s+/g, ' ').trim(); // também tira "(DESCART" cortado no fim
+// Raiz da categoria: as letras do código (com os sinônimos do CONFIG: BAZ = BAZAR) e o número. Sem número, a primeira palavra.
+// "BAZ9(ACES/LIMP)" e "Bazar 9" -> bazar + 9; "Suplementação de Energia Diária" e "SUPLEMENTACAO" -> suplementacao; "IMPORTACAO ALIM" -> importacao.
+const SINONIMOS_CAT = new Map(Object.entries(CONFIG.CATEGORIA_SINONIMOS || {}).map(([a, b]) => [norm(a), norm(b).replace(/ /g, '')]));
+function raizCategoria(t){
+  const n = norm(limparCategoria(t)), m = n.match(/^([a-z]+) ?(\d+)\b/), letras = m ? m[1] : n.split(' ')[0];
+  return { letras: SINONIMOS_CAT.get(letras) || letras, num: m ? m[2] : '' };
+}
+const chaveCategoria = t => { const r = raizCategoria(t); return r.letras + r.num; }; // chave para comparar categorias: "BAZAR 2 (X)", "Bazar2" e "BAZ2" -> "bazar2"
 let CANON = new Map(), CATS = null; // chave -> nome padrão; lista { grupo: [categorias] } (refeita quando o arquivo muda)
 function mapearCategoria(t){ // texto do cadastro -> categoria da lista (pelo nome completo ou só pelo começo, ex.: "LIQUIDA 4"); senão, o próprio texto
   const n = norm(t); if(!n) return '';
@@ -733,7 +742,7 @@ function canonCategoria(t){ // nome padrão de uma categoria (o do arquivo de PL
   if(!t) return '';
   return PRODUTOS.total || PROG.size ? (CANON.get(chaveCategoria(t)) || limparCategoria(t)) : mapearCategoria(t);
 }
-const grupoDaCategoria = c => (limparCategoria(c).replace(/\s*\d.*$/, '').trim() || c).toUpperCase(); // "Bazar2" -> "BAZAR"
+const grupoDaCategoria = c => { const r = raizCategoria(c); return r.num ? r.letras.toUpperCase() : (limparCategoria(c) || String(c)).toUpperCase(); }; // "Bazar2" e "BAZ9" -> "BAZAR"
 function listaCategorias(){ // { grupo: [categorias] }, em ordem alfabética (Bazar2 antes de Bazar10)
   if(CATS) return CATS;
   if(!PRODUTOS.total && !PROG.size) return CATS = CONFIG.CATEGORIAS;
@@ -1038,6 +1047,19 @@ async function buscarProgramacao(){ // traz do banco os resumos novos (os colega
    Fica no banco para o time todo.
    ===================================================================== */
 let RESPONSAVEIS = { nome: '', lista: [] }; // [{ categoria, assistente: { nome, email }, comprador: { nome, email } }]
+// E-mails da ADM (sempre em cópia) e da ADM Tributária (divergências tributárias). Ficam no banco (configuração "adm"),
+// e não no código, que é público no GitHub e no site. Preenchidos na aba Categorias, no quadro de responsáveis.
+let ADM_EMAILS = { adm: '', admTributaria: '' };
+const emailAdm = k => ADM_EMAILS[k] || CONFIG.EMAIL[k] || '';
+async function salvarAdm(){ // botão "Salvar" dos e-mails da ADM
+  const adm = emailsDe($('inAdm').value).join('; '), trib = emailsDe($('inAdmTrib').value).join('; ');
+  const invalidos = [$('inAdm').value, $('inAdmTrib').value].join(';').split(/[;,\s]+/).filter(t => t && !emailsDe(t).length);
+  if(invalidos.length){ $('msgAdm').textContent = 'Confira: ' + invalidos.join(', ') + (invalidos.length === 1 ? ' não é um e-mail válido.' : ' não são e-mails válidos.'); return; }
+  ADM_EMAILS = { adm, admTributaria: trib, alterado: new Date().toISOString() }; await idbGravar('adm', ADM_EMAILS);
+  if(BANCO.ok){ await enviarConfiguracao('adm', ADM_EMAILS); $('msgAdm').textContent = BANCO.semConfig ? 'Salvo só neste computador (o banco ainda não tem a tabela de configurações).' : 'Salvo no banco, para o time todo.'; }
+  else $('msgAdm').textContent = 'Salvo neste computador. Entre no banco para valer para o time todo.';
+  desenharResponsaveis();
+}
 const emailsDe = t => String(t ?? '').split(/[;,\s]+/).map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); // e-mails válidos de um texto (separados por ; , ou espaço)
 function acharColunasResponsaveis(rows){ // cabeçalho com Categoria e pelo menos Assistente ou Comprador
   for(let i = 0; i < Math.min(rows.length, CONFIG.LINHAS_PARA_ACHAR_CABECALHO); i++){
@@ -1069,7 +1091,7 @@ async function carregarResponsaveis(f){ // arquivo de responsáveis escolhido na
 }
 // Código da categoria: a primeira palavra, com o número junto ("BAS1 LTE,AC,TRI" -> "bas1", "BAZAR1 (DESCART" -> "bazar1", "Bazar 2" -> "bazar2").
 // O arquivo de responsáveis costuma trazer a descrição grudada e cortada; o código é o que bate com a categoria da NF.
-const codigoCategoria = t => { const n = norm(t), m = n.match(/^([a-z]+) ?(\d+)\b/); return m ? m[1] + m[2] : n.split(' ')[0]; };
+const codigoCategoria = t => chaveCategoria(t); // o código é a própria chave da categoria (ver raizCategoria)
 function responsavelDe(cat){ // pela categoria exata; depois pelo código; por fim por uma linha do grupo (ex.: "BAZAR" vale para Bazar2, Bazar10...)
   const L = RESPONSAVEIS.lista, k = chaveCategoria(cat), cod = codigoCategoria(cat), g = chaveCategoria(grupoDaCategoria(cat));
   return L.find(r => chaveCategoria(r.categoria) === k) || (cod && L.find(r => codigoCategoria(r.categoria) === cod))
@@ -1265,6 +1287,7 @@ async function abrirBancoSupabase(){ // depois do login (ou com o login guardado
     if(!(await buscarConfiguracoes(true)) && !BANCO.semConfig){ // configurações que só estavam neste navegador vão para o banco
       if(RESPONSAVEIS.lista.length) await enviarConfiguracao('responsaveis', RESPONSAVEIS);
       if((UNIOES.manuais || []).length || (UNIOES.separados || []).length) await enviarConfiguracao('fornecedores', UNIOES); }
+    if(!BANCO.semConfig && !BANCO.temAdm && (ADM_EMAILS.adm || ADM_EMAILS.admTributaria)) await enviarConfiguracao('adm', ADM_EMAILS); // e-mails da ADM que só estavam neste navegador
     if(!BANCO.semConfig && !BANCO.temPlus && PLU_CAT.size) await enviarConfiguracao('plus', { ...PLU_INFO, lista: [...PLU_CAT] }); // PLUs que só estavam neste navegador
     const progAntes = PROG_ULT; await buscarProgramacao(); // resumos das programações que o time já carregou
     if(!BANCO.semProg && PROG.size && !progAntes && !PROG_ULT) await enviarProgramacao([...PROG.values()]); // programação que só estava neste navegador
@@ -1334,6 +1357,7 @@ async function buscarConfiguracoes(tudo){ // traz as configurações do time; se
   try{ const l = await sb(`/rest/v1/configuracoes?select=chave,valor,alterado${tudo ? '' : desde('configuracoes')}`); let mudou = 0;
     for(const c of l){ if(!tudo && c.alterado <= BANCO.ult.configuracoes) continue;
       if(c.chave === 'responsaveis' && Array.isArray(c.valor?.lista)){ RESPONSAVEIS = c.valor; idbGravar('responsaveis', RESPONSAVEIS); mudou++; }
+      if(c.chave === 'adm' && c.valor && typeof c.valor === 'object'){ BANCO.temAdm = true; ADM_EMAILS = c.valor; idbGravar('adm', c.valor); mudou++; }
       if(c.chave === 'plus' && Array.isArray(c.valor?.lista)){ BANCO.temPlus = true; await usarPlus(c.valor); mudou++; }
       if(c.chave === 'fornecedores' && Array.isArray(c.valor?.manuais)){ UNIOES = c.valor; gravarSalvo(UNIOES, CHAVES.fornecedores); CAT_SUJO = true; mudou++; } }
     anotar('configuracoes', l); BANCO.semConfig = false; return mudou; }
@@ -1876,8 +1900,10 @@ function desenharResponsaveis(){ // quadro de responsáveis (aba Categorias)
     : `<b>${esc(RESPONSAVEIS.nome)}</b>: ${L.length} ${L.length === 1 ? 'categoria' : 'categorias'} com responsáveis.` + faltam;
   $('corpoResp').innerHTML = L.map(r => `<tr><td>${esc(r.categoria)}</td><td>${esc(r.assistente.nome)} <small class="vazio">${esc(r.assistente.email)}</small></td><td>${esc(r.comprador.nome)} <small class="vazio">${esc(r.comprador.email)}</small></td></tr>`).join('')
     || '<tr><td colspan="3" class="vazio">Carregue o arquivo para ver os responsáveis.</td></tr>';
-  const E = CONFIG.EMAIL; $('admResp').innerHTML = `Sempre em cópia (ADM): <b>${esc(E.adm || 'não configurado')}</b> · ADM Tributária (divergências tributárias): <b>${esc(E.admTributaria || 'não configurado')}</b>`
-    + (!E.adm || !E.admTributaria ? ' <span class="txt-alerta">Preencha em EMAIL, no CONFIG do script.js.</span>' : '');
+  const adm = emailAdm('adm'), trib = emailAdm('admTributaria');
+  $('admResp').innerHTML = `Sempre em cópia (ADM): <b>${esc(adm || 'não configurado')}</b> · ADM Tributária (divergências tributárias): <b>${esc(trib || 'não configurado')}</b>`
+    + (!adm || !trib ? ' <span class="txt-alerta">Preencha abaixo.</span>' : '');
+  if(document.activeElement !== $('inAdm') && document.activeElement !== $('inAdmTrib')){ $('inAdm').value = adm; $('inAdmTrib').value = trib; } // não apaga o que está sendo digitado
 }
 function desenharUnioes(){ // quadro de fornecedores unificados (aba Categorias)
   const brutos = [...new Set(todosRegistros().map(d => String(d.fornecedor || '').trim()).filter(Boolean))].sort();
@@ -1910,14 +1936,14 @@ function desenharProgramacao(){ // quadro da programação de agendas (aba Categ
    abre o Outlook na Web já preenchido. Não depende do Outlook instalado no computador.
    ===================================================================== */
 function montarEmail(d){ // destinatários, assunto e texto padrão do pedido de prioridade
-  const E = CONFIG.EMAIL, agora = new Date(), r = d.categoria !== SEM_CATEGORIA ? responsavelDe(d.categoria) : null, avisos = [];
+  const agora = new Date(), r = d.categoria !== SEM_CATEGORIA ? responsavelDe(d.categoria) : null, avisos = [], adm = emailAdm('adm'), trib = emailAdm('admTributaria');
   const para = [...new Set([...emailsDe(r?.assistente.email), ...emailsDe(r?.comprador.email)])];
-  const cc = [...new Set([...emailsDe(E.adm), ...(d.tipo === 'tri' ? emailsDe(E.admTributaria) : [])])];
+  const cc = [...new Set([...emailsDe(adm), ...(d.tipo === 'tri' ? emailsDe(trib) : [])])];
   if(d.categoria === SEM_CATEGORIA) avisos.push('A NF está sem categoria: escolha a categoria na Base detalhada para preencher os responsáveis.');
   else if(!r) avisos.push(`A categoria ${d.categoria} não tem responsáveis no arquivo de responsáveis (aba Categorias). Preencha o "Para" à mão.`);
   if(d.confianca?.nivel === 'baixa') avisos.push(`A categoria ${d.categoria} foi sugerida com confiança baixa: confira antes de enviar.`);
-  if(!E.adm) avisos.push('O e-mail da ADM não está configurado (EMAIL no CONFIG).');
-  if(d.tipo === 'tri' && !E.admTributaria) avisos.push('O e-mail da ADM Tributária não está configurado (EMAIL no CONFIG).');
+  if(!adm) avisos.push('O e-mail da ADM não está configurado (aba Categorias, quadro de responsáveis).');
+  if(d.tipo === 'tri' && !trib) avisos.push('O e-mail da ADM Tributária não está configurado (aba Categorias, quadro de responsáveis).');
   if(!d.chamado) avisos.push('A NF está sem Nº do chamado: digite o número na Base detalhada antes de enviar.');
   const ini = inicioPrazo(d), fimPatio = d.liberacao || d.resolucao || agora; // pátio: da chegada até a liberação do veículo (ou agora)
   const tDiv = ini ? duracaoTexto((agora - ini) / 36e5) : '', tPatio = d.chegada ? duracaoTexto(Math.max(0, fimPatio - d.chegada) / 36e5) : '';
@@ -2132,6 +2158,8 @@ idbLer('plus').then(p => { if(p?.lista?.length && !PLU_CAT.size){ usarPlus(p).th
 idbLer('programacao').then(p => { // programação guardada neste navegador
   if(!p?.lista?.length) return; for(const x of p.lista) PROG.set(x.s, x); PLU_APRENDIDO = new Map(p.plu || []);
   PROG_ULT = p.url === CONFIG.SUPABASE.url ? (p.ult || '') : ''; indexarProgramacao(); redesenhar(); });
+idbLer('adm').then(a => { if(a && !ADM_EMAILS.adm && !ADM_EMAILS.admTributaria){ ADM_EMAILS = a; desenharResponsaveis(); } }); // e-mails da ADM guardados neste navegador
+$('formAdm').onsubmit = e => { e.preventDefault(); salvarAdm(); };
 idbLer('responsaveis').then(r => { if(r?.lista?.length && !RESPONSAVEIS.lista.length){ RESPONSAVEIS = r; desenharResponsaveis(); } }); // responsáveis guardados neste navegador
 iniciarBanco(); // entra no banco se o login estiver guardado neste navegador
 
