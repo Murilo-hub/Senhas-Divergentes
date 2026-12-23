@@ -1,0 +1,11 @@
+{
+  "name": "senhas-divergentes-testes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node verificar.mjs && node painel.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
