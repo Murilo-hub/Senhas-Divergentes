@@ -1,0 +1,14 @@
+node_modules/
+.DS_Store
+Thumbs.db
+.vercel/
+.env*
+
+# Bases reais e backups nunca vão para o GitHub: só a base fictícia de exemplos/
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+!exemplos/base-exemplo.csv
+historico-senhas*.json
+backup-senhas*.json

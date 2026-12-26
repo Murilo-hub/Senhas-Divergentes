@@ -1,0 +1,8 @@
+# O site publicado só precisa do index.html, style.css, script.js e logo-assai.png
+.github
+docs
+exemplos
+supabase
+tests
+README.md
+CONTRIBUTING.md

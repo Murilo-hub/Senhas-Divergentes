@@ -1,0 +1,3 @@
+# Fim de linha igual para todo mundo (Windows, Mac e site do GitHub): evita conflito no arquivo inteiro
+* text=auto eol=lf
+*.png binary
